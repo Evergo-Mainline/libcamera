@@ -7,6 +7,8 @@
 
 #include "agc.h"
 
+#include <algorithm>
+
 #include <libcamera/base/log.h>
 
 #include <libipa/histogram.h>
@@ -17,6 +19,13 @@ LOG_DEFINE_CATEGORY(IPASoftIspExposure)
 namespace ipa::softisp::algorithms {
 
 namespace {
+
+/*
+ * Upper bound for the digital gain.  The soft ISP applies it through the
+ * debayer gains, where it amplifies sensor noise as much as signal, so cap it
+ * at a level that still brightens a dark frame without turning it to mush.
+ */
+constexpr double kMaxDigitalGain = 2.0;
 
 class AgcTraits : public AgcMeanLuminance::Traits
 {
@@ -97,9 +106,25 @@ void Agc::queueRequest(IPAContext &context, [[maybe_unused]] const uint32_t fram
 }
 
 void Agc::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
-		  IPAFrameContext &frameContext, [[maybe_unused]] DebayerParams *params)
+		  IPAFrameContext &frameContext, DebayerParams *params)
 {
 	agc_.prepare(context.activeState.agc, frameContext.agc);
+
+	/*
+	 * Nothing else in the soft ISP consumes the digital gain that the AGC
+	 * computes, so fold it into the per-channel debayer gains here.  Without
+	 * this the AGC believes it reached its luminance target through the
+	 * digital gain while the frames stay as dark as the analogue stage
+	 * allows, which is exactly the "dark but converged" look in low light.
+	 */
+	const double digitalGain =
+		std::clamp(context.activeState.agc.automatic.digitalGain,
+			   1.0, kMaxDigitalGain);
+	if (digitalGain != 1.0) {
+		params->gains.x() *= digitalGain;
+		params->gains.y() *= digitalGain;
+		params->gains.z() *= digitalGain;
+	}
 }
 
 void Agc::process(IPAContext &context,
