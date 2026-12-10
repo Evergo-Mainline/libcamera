@@ -1488,4 +1488,29 @@ void Camera::requestComplete(Request *request)
 	requestCompleted.emit(request);
 }
 
+/*
+ * ABI compatibility with libcamera 0.7.
+ *
+ * Until 0.7 inclusive generateConfiguration() took a libcamera::Span<>, which
+ * was replaced by std::span<> in 0.8.  Distribution packages of PipeWire and
+ * GStreamer are compiled against the released headers and still reference the
+ * old mangled symbol, so keep exporting it and forward to the new overload.
+ *
+ * libcamera::Span<> is a plain (pointer, size) pair of 16 bytes, which every
+ * ABI we support passes in exactly the same registers as the two arguments
+ * below, so spelling it out avoids depending on the removed type.
+ */
+std::unique_ptr<CameraConfiguration>
+cameraGenerateConfigurationCompat(Camera *camera, const StreamRole *roles,
+				  std::size_t count)
+	__asm__("_ZN9libcamera6Camera21generateConfigurationENS_4SpanIKNS_10StreamRoleELm18446744073709551615EEE")
+	__attribute__((visibility("default")));
+
+std::unique_ptr<CameraConfiguration>
+cameraGenerateConfigurationCompat(Camera *camera, const StreamRole *roles,
+				  std::size_t count)
+{
+	return camera->generateConfiguration(std::span<const StreamRole>{ roles, count });
+}
+
 } /* namespace libcamera */
