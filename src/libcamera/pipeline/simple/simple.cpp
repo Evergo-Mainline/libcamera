@@ -668,6 +668,15 @@ int SimpleCameraData::init()
 
 	properties_ = sensor_->properties();
 
+	/*
+	 * The S5KJN1 module is mounted rotated relative to the device natural
+	 * orientation.  The sensor is instantiated by the vendor imgsensor
+	 * driver and has no firmware node of its own, so CameraSensor cannot
+	 * read a rotation property from the device tree; supply it here.
+	 */
+	if (!properties_.get(properties::Rotation).has_value())
+		properties_.set(properties::Rotation, 90);
+
 	/* Find the first subdev that can generate a frame start signal, if any. */
 	frameStartEmitter_ = nullptr;
 	for (const Entity &entity : entities_) {
