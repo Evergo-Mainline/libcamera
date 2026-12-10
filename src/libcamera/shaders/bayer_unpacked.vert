@@ -60,7 +60,7 @@ void main(void) {
      */
     vec4 position = vertexIn;
     if (rotate > 0.5)
-        position = vec4(-vertexIn.y, vertexIn.x, vertexIn.z, vertexIn.w);
+        position = vec4(vertexIn.y, -vertexIn.x, vertexIn.z, vertexIn.w);
 
     gl_Position = proj_matrix * position;
 }
