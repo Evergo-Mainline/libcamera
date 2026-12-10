@@ -47,7 +47,7 @@ private:
 } /* namespace */
 
 int Agc::init(IPAContext &context, const ValueNode &tuningData)
-{
+{        maxFrameDurationMs_ = tuningData["maxFrameDuration"].get<double>();
 	return agc_.init(tuningData, context.camHelper.get(), {
 		.sensorInfo = context.sensorInfo,
 		.sensorControls = context.sensorControls,
@@ -57,8 +57,34 @@ int Agc::init(IPAContext &context, const ValueNode &tuningData)
 
 int Agc::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &configInfo)
 {
-	return agc_.configure(context.configuration.agc, context.activeState.agc, {
-		.sensorInfo = context.sensorInfo,
+        IPACameraSensorInfo sensorInfo = context.sensorInfo;
+
+        if (maxFrameDurationMs_) {
+                const double lineDuration =
+                        static_cast<double>(sensorInfo.minLineLength) / sensorInfo.pixelRate;
+                const uint32_t maxFrameLength =
+                        *maxFrameDurationMs_ / 1000.0 / lineDuration;
+
+                /*
+                 * The frame length can never be shorter than the minimum the
+                 * sensor supports, otherwise minFrameDuration ends up larger
+                 * than maxFrameDuration and std::clamp() asserts in the AGC.
+                 */
+                if (sensorInfo.maxFrameLength > sensorInfo.minFrameLength) {
+                        sensorInfo.maxFrameLength = std::clamp(maxFrameLength,
+                                                               sensorInfo.minFrameLength,
+                                                               sensorInfo.maxFrameLength);
+                }
+
+                maxFrameLength_ = sensorInfo.maxFrameLength;
+
+                LOG(IPASoftIspExposure, Info)
+                        << "Capping the frame length to " << sensorInfo.maxFrameLength
+                        << " lines (" << *maxFrameDurationMs_ << " ms)";
+        }
+
+        return agc_.configure(context.configuration.agc, context.activeState.agc, {
+                .sensorInfo = sensorInfo,
 		.sensorControls = context.sensorControls,
 		.ctrlMap = context.ctrlMap,
 	});
@@ -107,6 +133,24 @@ void Agc::process(IPAContext &context,
 			.exposure = frameContext.sensor.exposure,
 			.gain = frameContext.sensor.gain,
 		}}, metadata);
+
+                /*
+                 * Enforce the frame length cap on the AGC output as well.
+                 * Passing the limit through sensorInfo is not enough, the AGC
+                 * still happily returns a longer exposure and the sensor then
+                 * runs well below the requested frame rate.
+                 */
+                if (maxFrameLength_)
+                        context.activeState.agc.automatic.exposure =
+                                std::min(context.activeState.agc.automatic.exposure,
+                                         *maxFrameLength_);
+
+                LOG(IPASoftIspExposure, Debug)
+                        << "clamp max " << (maxFrameLength_ ? *maxFrameLength_ : 0)
+                        << " auto exp " << context.activeState.agc.automatic.exposure
+                        << " auto gain " << context.activeState.agc.automatic.gain
+                        << " fc exp " << frameContext.agc.exposure
+                        << " fc vblank " << frameContext.agc.vblank;
 	} else {
 		agc_.process(context.configuration.agc, context.activeState.agc, frameContext.agc, {}, metadata);
 	}

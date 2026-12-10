@@ -7,6 +7,9 @@
 
 #pragma once
 
+#include <optional>
+
+#include <libcamera/ipa/core_ipa_interface.h>
 #include <libipa/agc.h>
 
 #include "algorithm.h"
@@ -35,6 +38,16 @@ public:
 
 private:
 	AgcAlgorithm agc_;
+
+        /*
+         * Upper bound for the frame duration, in milliseconds. When set the
+         * AGC is not allowed to trade frame rate for exposure time, which
+         * keeps the capture rate stable in low light at the cost of noise.
+         */
+        std::optional<double> maxFrameDurationMs_;
+
+        /* Derived from maxFrameDurationMs_, in sensor lines. */
+        std::optional<uint32_t> maxFrameLength_;
 };
 
 } /* namespace ipa::softisp::algorithms */

@@ -28,8 +28,14 @@ algorithms:
                 -0.02, -0.07,  1.09 ]
   - Adjust:
   - Agc:
+      # Keep the frame rate at 30 fps: without this the AGC happily trades
+      # frame rate for exposure time and ends up running the sensor at ~15 fps
+      # with a 67 ms exposure in dim scenes.
+      maxFrameDuration: 33.3
       # 0.16 is the libcamera default and matches an 18% grey card once the
       # gamma curve of the debayer is taken into account.  Kept explicit so
       # the value is easy to tweak per device.
-      relativeLuminanceTarget: 0.16
+      relativeLuminanceTarget:
+        - - 0
+          - 0.16
 ...
