@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: CC0-1.0
 
 conf_files = files([
+    's5kjn1.yaml',
     'uncalibrated.yaml',
 ])
 

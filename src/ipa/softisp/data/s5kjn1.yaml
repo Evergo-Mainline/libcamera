@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: CC0-1.0
+%YAML 1.1
+---
+version: 1
+algorithms:
+  # S5KJN1 pedestal is ~64 in RAW10, i.e. 16 in the 8-bit stream the MTK
+  # CAMSV capture engine delivers.  The key is a 16-bit value, shifted right
+  # by 8 by blc.cpp before it is used by the soft ISP.
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  # Colour matrices for the software ISP.  Rows sum to 1 so a neutral stays
+  # neutral.  Kept deliberately mild; the first high-saturation matrix raised
+  # mean saturation from 25% to 50% and was visibly over-saturated on device.
+  - Ccm:
+      ccms:
+        - ct: 2865
+          ccm: [ 1.20, -0.12, -0.08,
+                -0.10,  1.22, -0.12,
+                -0.04, -0.11,  1.15 ]
+        - ct: 5080
+          ccm: [ 1.16, -0.10, -0.06,
+                -0.08,  1.18, -0.10,
+                -0.03, -0.09,  1.12 ]
+        - ct: 6500
+          ccm: [ 1.12, -0.08, -0.04,
+                -0.06,  1.14, -0.08,
+                -0.02, -0.07,  1.09 ]
+  - Adjust:
+  - Agc:
+      # 0.16 is the libcamera default and matches an 18% grey card once the
+      # gamma curve of the debayer is taken into account.  Kept explicit so
+      # the value is easy to tweak per device.
+      relativeLuminanceTarget: 0.16
+...
