@@ -396,21 +396,39 @@ void PipelineHandler::stop(Camera *camera)
 
 	/*
 	 * Requests can be left over when the pipeline handler fails to complete
-	 * them, for example when the application stops consuming buffers after a
-	 * rendering error.  Aborting the whole process leaves the camera unusable
-	 * until the service is restarted, and the buffers of the stuck requests
-	 * are released by the pipeline handler anyway, so report the
-	 * inconsistency instead of taking the process down.
+	 * them. Aborting leaves the camera unusable until the service is
+	 * restarted, but only logging them is worse: a stale pending request at
+	 * the head of queuedRequests_ blocks completion of every request of the
+	 * next capture session, and the application never gets its buffers
+	 * back. Cancel and complete them here instead.
 	 */
-	if (!data->queuedRequests_.empty())
-		LOG(Pipeline, Warning)
-			<< data->queuedRequests_.size()
-			<< " request(s) still queued after stop()";
+	while (!data->waitingRequests_.empty()) {
+		Request *request = data->waitingRequests_.front();
+		data->waitingRequests_.pop();
 
-	if (!data->waitingRequests_.empty())
 		LOG(Pipeline, Warning)
-			<< data->waitingRequests_.size()
-			<< " request(s) still waiting after stop()";
+			<< "Cancelling request still waiting after stop(): "
+			<< request->toString();
+
+		request->_d()->cancel();
+		doQueueRequest(request);
+	}
+
+	while (!data->queuedRequests_.empty()) {
+		Request *request = data->queuedRequests_.front();
+
+		if (request->status() == Request::RequestPending) {
+			LOG(Pipeline, Warning)
+				<< "Cancelling request not completed by stopDevice(): "
+				<< request->toString();
+
+			request->_d()->cancel();
+			request->_d()->complete();
+		}
+
+		data->queuedRequests_.pop_front();
+		camera->requestComplete(request);
+	}
 
 	data->requestSequence_ = 0;
 }
