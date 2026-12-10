@@ -472,7 +472,7 @@ int SwStatsCpu::setupStandardBayerOrder(BayerFormat::Order order)
 
 	patternSize_.height = 2;
 	patternSize_.width = 2;
-	ySkipMask_ = 0x02; /* Skip every 3th and 4th line */
+	ySkipMask_ = 0x06; /* sample 2 of every 8 lines: 4x fewer pixels */
 	return 0;
 }
 
@@ -521,8 +521,8 @@ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int stat
 
 		patternSize_.height = 2;
 
-		/* Skip every 3th and 4th line, sample every other 2x2 block */
-		ySkipMask_ = 0x02;
+		/* Sample 2 of every 8 lines; keeps the 2x2 grid aligned */
+		ySkipMask_ = 0x06;
 		xShift_ = 0;
 		sumShift_ = 0;
 		processFrame_ = &SwStatsCpu::processBayerFrame2;
