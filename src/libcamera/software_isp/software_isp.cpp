@@ -276,6 +276,24 @@ uint32_t SoftwareIsp::preferredInputStride(const PixelFormat &inputFormat, const
 }
 
 /**
+ * \brief Set the transform the debayer applies to produce upright frames
+ * \param[in] transform The requested transform
+ *
+ * This must be called before the stream sizes are negotiated, as a rotating
+ * transform swaps the output width and height.
+ *
+ * \return The transform the debayer will actually apply, Identity if the
+ * debayer doesn't support \a transform
+ */
+Transform SoftwareIsp::setTransform(Transform transform)
+{
+	if (!debayer_)
+		return Transform::Identity;
+
+	return debayer_->setTransform(transform);
+}
+
+/**
  * \brief Configure the SoftwareIsp object according to the passed in parameters
  * \param[in] inputCfg The input configuration
  * \param[in] outputCfgs The output configurations
@@ -283,12 +301,6 @@ uint32_t SoftwareIsp::preferredInputStride(const PixelFormat &inputFormat, const
  * \param[out] ipaControls The IPA controls to update
  * \return 0 on success, a negative errno on failure
  */
-void SoftwareIsp::setTransform(Transform transform)
-{
-	if (debayer_)
-		debayer_->setTransform(transform);
-}
-
 int SoftwareIsp::configure(const StreamConfiguration &inputCfg,
 			   const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
 			   const ipa::softisp::IPAConfigInfo &configInfo,

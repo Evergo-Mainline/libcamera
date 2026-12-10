@@ -63,8 +63,14 @@ public:
 	 * it, so the debayer is asked to produce upright frames directly.
 	 * Transforms that swap the width and height also swap the output size
 	 * reported by sizes().
+	 *
+	 * \return The transform the debayer will actually apply, Identity when
+	 * the requested transform is not supported
 	 */
-	virtual void setTransform([[maybe_unused]] Transform transform) {}
+	virtual Transform setTransform([[maybe_unused]] Transform transform)
+	{
+		return Transform::Identity;
+	}
 
 	virtual SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) = 0;
 

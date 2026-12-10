@@ -62,7 +62,7 @@ public:
 
 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
 
-	void setTransform(Transform transform) override;
+	Transform setTransform(Transform transform) override;
 
 private:
 	static int getInputConfig(PixelFormat inputFormat, DebayerInputConfig &config);

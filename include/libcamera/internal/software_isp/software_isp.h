@@ -69,12 +69,7 @@ public:
 		      const ipa::softisp::IPAConfigInfo &configInfo,
 		      ControlInfoMap *ipaControls);
 
-	/*
-	 * Set the transform the debayer has to apply to produce upright frames.
-	 * This must be called before the stream sizes are negotiated, as a
-	 * rotating transform swaps the output width and height.
-	 */
-	void setTransform(Transform transform);
+	Transform setTransform(Transform transform);
 
 	int exportBuffers(const Stream *stream, unsigned int count,
 			  std::vector<std::unique_ptr<FrameBuffer>> *buffers);

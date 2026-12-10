@@ -296,11 +296,11 @@ public:
 	void clearIncompleteRequests();
 
 	/*
-	 * True when the debayer rotates the output because of the sensor
-	 * mounting.  The output is portrait then, and applications negotiating
-	 * a landscape size have to be corrected.
+	 * Transform the software ISP applies to processed streams to
+	 * compensate for the sensor mounting. Identity when there is no
+	 * software ISP or it can't apply the transform.
 	 */
-	bool rotated_ = false;
+	Transform debayerTransform_ = Transform::Identity;
 
 	unsigned int streamIndex(const Stream *stream) const
 	{
@@ -687,8 +687,7 @@ int SimpleCameraData::init()
 			break;
 		}
 
-		swIsp_->setTransform(transform);
-		rotated_ = !!(transform & Transform::Transpose);
+		debayerTransform_ = swIsp_->setTransform(transform);
 	}
 
 	/*

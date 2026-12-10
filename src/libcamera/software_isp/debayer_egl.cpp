@@ -114,7 +114,7 @@ int DebayerEGL::getShaderVariableLocations(void)
 	textureUniformStrideFactor_ = glGetUniformLocation(programId_, "stride_factor");
 	textureUniformBayerFirstRed_ = glGetUniformLocation(programId_, "tex_bayer_first_red");
 	textureUniformProjMatrix_ = glGetUniformLocation(programId_, "proj_matrix");
-    textureUniformRotate_ = glGetUniformLocation(programId_, "rotate");
+	textureUniformRotate_ = glGetUniformLocation(programId_, "rotate");
 
 	textureUniformLsc_ = glGetUniformLocation(programId_, "lsc_tex");
 
@@ -369,10 +369,24 @@ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
 	return 0;
 }
 
-void DebayerEGL::setTransform(Transform transform)
+Transform DebayerEGL::setTransform(Transform transform)
 {
-	LOG(Debayer, Debug) << "Debayer transform set to " << static_cast<int>(transform);
+	/*
+	 * The vertex shaders implement a single rotation, (x, y) -> (y, -x),
+	 * which is Rot270. Anything else would be rendered as Rot270 as well
+	 * and come out wrong, so refuse it rather than pretend to apply it.
+	 */
+	if (transform != Transform::Identity && transform != Transform::Rot270) {
+		LOG(Debayer, Warning)
+			<< "Unsupported debayer transform "
+			<< transformToString(transform) << ", ignoring";
+		transform = Transform::Identity;
+	}
+
+	LOG(Debayer, Debug) << "Debayer transform set to " << transformToString(transform);
 	transform_ = transform;
+
+	return transform_;
 }
 
 Size DebayerEGL::patternSize(PixelFormat inputFormat)
