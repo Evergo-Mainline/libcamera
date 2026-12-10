@@ -103,7 +103,7 @@ void Agc::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
 }
 
 void Agc::process(IPAContext &context,
-		  [[maybe_unused]] const uint32_t frame,
+		  const uint32_t frame,
 		  IPAFrameContext &frameContext,
 		  const SwIspStats *stats,
 		  ControlList &metadata)
@@ -119,6 +119,8 @@ void Agc::process(IPAContext &context,
 
 		Histogram yHist({ histogram.begin() + blackLevelHistIdx, histogram.end() });
 
+		const double previousGain = context.activeState.agc.automatic.gain;
+
                 LOG(IPASoftIspExposure, Debug)
                         << "blc " << context.activeState.blc.level
                         << " blIdx " << blackLevelHistIdx
@@ -133,6 +135,17 @@ void Agc::process(IPAContext &context,
 			.exposure = frameContext.sensor.exposure,
 			.gain = frameContext.sensor.gain,
 		}}, metadata);
+
+		/*
+		 * The AGC filters the exposure time but not the analogue gain.  Once
+		 * the exposure is pinned to the frame length cap the gain becomes the
+		 * only knob left, and the AGC then jumps between very different gains
+		 * from one frame to the next, which shows up as a flickering preview.
+		 * Rate limit the gain once the initial convergence is over.
+		 */
+		if (frame > 15)
+			context.activeState.agc.automatic.gain =
+				previousGain + 0.35 * (context.activeState.agc.automatic.gain - previousGain);
 
                 /*
                  * Enforce the frame length cap on the AGC output as well.
