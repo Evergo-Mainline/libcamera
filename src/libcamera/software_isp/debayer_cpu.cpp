@@ -695,7 +695,7 @@ int DebayerCpu::configure(const StreamConfiguration &inputCfg,
 	 * relative to the debayered area since debayering passes only the part of
 	 * data to be processed to the stats; see SwStatsCpu::setWindow.
 	 */
-	stats_->setWindow(Rectangle(window_.size()));
+ stats_->setWindow(window_);
 
 	unsigned int yStart = 0;
 	unsigned int linesPerThread = (window_.height / threads_.size()) &

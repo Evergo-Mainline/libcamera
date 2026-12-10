@@ -339,10 +339,14 @@ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
 	window_.height = outputCfg.size.height;
 
 	/*
-	 * Don't pass x,y from window_ since process() already adjusts for it.
-	 * But crop the window to 2/3 of its width and height for speedup.
+	 * Pass the full window, including its offset. SwStatsCpu applies
+	 * window_.x when sampling a line and processBayerFrame2() starts at
+	 * window_.y, so dropping the position here makes the statistics come
+	 * from the top left corner of the frame instead of the centre. That
+	 * corner is typically much darker, which makes the AGC believe the
+	 * scene is underexposed and push the exposure to its maximum.
 	 */
-	stats_->setWindow(Rectangle(window_.size()));
+	stats_->setWindow(window_);
 
 	inputBufferCount_ = inputCfg.bufferCount;
 	outputBufferCount_ = outputCfg.bufferCount;

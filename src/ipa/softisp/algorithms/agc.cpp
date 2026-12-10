@@ -10,7 +10,6 @@
 #include <libcamera/base/log.h>
 
 #include <libipa/histogram.h>
-
 namespace libcamera {
 
 LOG_DEFINE_CATEGORY(IPASoftIspExposure)
@@ -93,6 +92,14 @@ void Agc::process(IPAContext &context,
 			histogram[blackLevelHistIdx] += histogram[i];
 
 		Histogram yHist({ histogram.begin() + blackLevelHistIdx, histogram.end() });
+
+                LOG(IPASoftIspExposure, Debug)
+                        << "blc " << context.activeState.blc.level
+                        << " blIdx " << blackLevelHistIdx
+                        << " total " << yHist.total()
+                        << " yValue " << AgcTraits(yHist).estimateLuminance(1.0)
+                        << " exp " << frameContext.sensor.exposure
+                        << " gain " << frameContext.sensor.gain;
 
 		agc_.process(context.configuration.agc, context.activeState.agc, frameContext.agc, {{
 			.traits = AgcTraits(yHist),
