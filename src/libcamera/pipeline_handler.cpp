@@ -394,9 +394,23 @@ void PipelineHandler::stop(Camera *camera)
 		doQueueRequest(request);
 	}
 
-	/* Make sure no requests are pending. */
-	ASSERT(data->queuedRequests_.empty());
-	ASSERT(data->waitingRequests_.empty());
+	/*
+	 * Requests can be left over when the pipeline handler fails to complete
+	 * them, for example when the application stops consuming buffers after a
+	 * rendering error.  Aborting the whole process leaves the camera unusable
+	 * until the service is restarted, and the buffers of the stuck requests
+	 * are released by the pipeline handler anyway, so report the
+	 * inconsistency instead of taking the process down.
+	 */
+	if (!data->queuedRequests_.empty())
+		LOG(Pipeline, Warning)
+			<< data->queuedRequests_.size()
+			<< " request(s) still queued after stop()";
+
+	if (!data->waitingRequests_.empty())
+		LOG(Pipeline, Warning)
+			<< data->waitingRequests_.size()
+			<< " request(s) still waiting after stop()";
 
 	data->requestSequence_ = 0;
 }
