@@ -295,6 +295,13 @@ public:
 	void imageBufferReady(FrameBuffer *buffer);
 	void clearIncompleteRequests();
 
+	/*
+	 * True when the debayer rotates the output because of the sensor
+	 * mounting.  The output is portrait then, and applications negotiating
+	 * a landscape size have to be corrected.
+	 */
+	bool rotated_ = false;
+
 	unsigned int streamIndex(const Stream *stream) const
 	{
 		return stream - &streams_.front();
@@ -681,6 +688,7 @@ int SimpleCameraData::init()
 		}
 
 		swIsp_->setTransform(transform);
+		rotated_ = !!(transform & Transform::Transpose);
 	}
 
 	/*
@@ -1188,6 +1196,25 @@ CameraConfiguration::Status SimpleCameraConfiguration::validate()
 	combinedTransform_ = sensor->computeTransform(&orientation);
 	if (orientation != requestedOrientation)
 		status = Adjusted;
+
+	/*
+	 * The debayer rotates the frame because of the sensor mounting, so the
+	 * output is portrait.  Applications negotiating from the generic size
+	 * range can still pick a landscape size, which would crop the frame down
+	 * to a thin band once the vertical frame is scaled to fill it, so swap
+	 * the dimensions on their behalf.
+	 */
+	if (data_->rotated_) {
+		for (StreamConfiguration &cfg : config_) {
+			if (isRaw(cfg))
+				continue;
+
+			if (cfg.size.width > cfg.size.height) {
+				cfg.size.transpose();
+				status = Adjusted;
+			}
+		}
+	}
 
 	/* Cap the number of entries to the available streams. */
 	if (config_.size() > data_->streams_.size()) {
