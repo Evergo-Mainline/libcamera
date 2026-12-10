@@ -1213,6 +1213,23 @@ CameraConfiguration::Status SimpleCameraConfiguration::validate()
 				cfg.size.transpose();
 				status = Adjusted;
 			}
+
+			/*
+			 * Keep the stride free of padding.  DebayerEGL aligns the
+			 * stride to 256 bytes, but consumers that import the buffer
+			 * as a DMA-BUF, PipeWire and the EGL stack below it, derive
+			 * the pitch from the width instead.  A width that isn't a
+			 * multiple of 64 leaves 4 bytes per pixel times the
+			 * remainder as padding, and the mismatch makes them reject
+			 * the buffer with "WSI pitch too small".  The rotated
+			 * sizes are arbitrary, so round the width down rather than
+			 * let that happen.
+			 */
+			unsigned int width = cfg.size.width & ~63u;
+			if (width != cfg.size.width) {
+				cfg.size.width = width;
+				status = Adjusted;
+			}
 		}
 	}
 
