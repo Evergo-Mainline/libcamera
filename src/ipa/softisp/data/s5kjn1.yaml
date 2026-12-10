@@ -32,10 +32,8 @@ algorithms:
       # frame rate for exposure time and ends up running the sensor at ~15 fps
       # with a 67 ms exposure in dim scenes.
       maxFrameDuration: 33.3
-      # 0.16 is the libcamera default and matches an 18% grey card once the
-      # gamma curve of the debayer is taken into account.  Kept explicit so
-      # the value is easy to tweak per device.
-      relativeLuminanceTarget:
-        - - 0
-          - 0.16
+      # The value is a scalar: ValueNode::get<Pwl>() accepts a bare number and
+      # turns it into a single point piecewise-linear curve.  A nested list is
+      # rejected and makes the whole Agc algorithm fail to initialise.
+      relativeLuminanceTarget: 0.16
 ...

@@ -141,11 +141,15 @@ void Agc::process(IPAContext &context,
 		 * the exposure is pinned to the frame length cap the gain becomes the
 		 * only knob left, and the AGC then jumps between very different gains
 		 * from one frame to the next, which shows up as a flickering preview.
-		 * Rate limit the gain once the initial convergence is over.
+		 * Rate limit the gain from the very first frames onwards, otherwise
+		 * the startup convergence overshoots and the first moments of the
+		 * stream visibly flash.  Use a stronger coefficient early on so the
+		 * stream still settles in a fraction of a second.
 		 */
-		if (frame > 15)
+		const double gainCoeff = frame > 15 ? 0.35 : 0.5;
+		if (frame > 1)
 			context.activeState.agc.automatic.gain =
-				previousGain + 0.35 * (context.activeState.agc.automatic.gain - previousGain);
+				previousGain + gainCoeff * (context.activeState.agc.automatic.gain - previousGain);
 
                 /*
                  * Enforce the frame length cap on the AGC output as well.

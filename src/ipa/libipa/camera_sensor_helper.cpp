@@ -958,6 +958,27 @@ public:
 };
 REGISTER_CAMERA_SENSOR_HELPER(CameraSensorHelperOv13858, "ov13858")
 
+class CameraSensorHelperS5kjn1 : public CameraSensorHelper
+{
+public:
+	CameraSensorHelperS5kjn1()
+	{
+		/*
+		 * The driver exposes V4L2_CID_ANALOGUE_GAIN as a linear 1x..64x
+		 * multiplier (the register value is the control value shifted
+		 * left by 5), so the control value maps directly to the gain.
+		 *
+		 * Registering a helper matters beyond the gain conversion: the
+		 * soft ISP only instantiates AgcMeanLuminance when a sensor
+		 * helper is available, and falls back to the much slower
+		 * quantile based AgcMSV otherwise.
+		 */
+		gain_ = AnalogueGainLinear{ 1, 0, 0, 1 };
+		exposureMargin_ = 4;
+	}
+};
+REGISTER_CAMERA_SENSOR_HELPER(CameraSensorHelperS5kjn1, "s5kjn1")
+
 class CameraSensorHelperVd55g1 : public CameraSensorHelper
 {
 public:
