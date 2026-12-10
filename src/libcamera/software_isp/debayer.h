@@ -19,6 +19,7 @@
 
 #include <libcamera/geometry.h>
 #include <libcamera/stream.h>
+#include <libcamera/transform.h>
 
 #include "libcamera/internal/bayer_format.h"
 #include "libcamera/internal/dma_buf_allocator.h"
@@ -52,6 +53,18 @@ public:
 	virtual void process(uint32_t frame, FrameBuffer *input, FrameBuffer *output, const DebayerParams &params) = 0;
 	virtual int start() { return 0; }
 	virtual void stop() {}
+
+	/**
+	 * \brief Set the transform to apply while producing output frames
+	 * \param[in] transform The transform to apply
+	 *
+	 * Sensors mounted at an angle report their rotation through the
+	 * Rotation property.  Nothing else in the pipeline can compensate for
+	 * it, so the debayer is asked to produce upright frames directly.
+	 * Transforms that swap the width and height also swap the output size
+	 * reported by sizes().
+	 */
+	virtual void setTransform([[maybe_unused]] Transform transform) {}
 
 	virtual SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) = 0;
 

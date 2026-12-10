@@ -114,6 +114,7 @@ int DebayerEGL::getShaderVariableLocations(void)
 	textureUniformStrideFactor_ = glGetUniformLocation(programId_, "stride_factor");
 	textureUniformBayerFirstRed_ = glGetUniformLocation(programId_, "tex_bayer_first_red");
 	textureUniformProjMatrix_ = glGetUniformLocation(programId_, "proj_matrix");
+    textureUniformRotate_ = glGetUniformLocation(programId_, "rotate");
 
 	textureUniformLsc_ = glGetUniformLocation(programId_, "lsc_tex");
 
@@ -331,12 +332,26 @@ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
 	outputSize_ = outputCfg.size;
 	nativeOutputSize_ = outSizeRange.max;
 
-	window_.x = ((inputCfg.size.width - outputCfg.size.width) / 2) &
-		    ~(inputConfig_.patternSize.width - 1);
-	window_.y = ((inputCfg.size.height - outputCfg.size.height) / 2) &
-		    ~(inputConfig_.patternSize.height - 1);
-	window_.width = outputCfg.size.width;
-	window_.height = outputCfg.size.height;
+	if (rotated()) {
+		/*
+		 * The output is the input frame rotated by 90 degrees.  The
+		 * statistics always work in sensor coordinates, so the window
+		 * covers the whole captured frame instead of a crop matching the
+		 * rotated output size.
+		 */
+		window_.x = 0;
+		window_.y = 0;
+		window_.width = (inputCfg.size.width - 2 * inputConfig_.patternSize.width) &
+				~(inputConfig_.patternSize.width - 1);
+		window_.height = inputCfg.size.height;
+	} else {
+		window_.x = ((inputCfg.size.width - outputCfg.size.width) / 2) &
+			    ~(inputConfig_.patternSize.width - 1);
+		window_.y = ((inputCfg.size.height - outputCfg.size.height) / 2) &
+			    ~(inputConfig_.patternSize.height - 1);
+		window_.width = outputCfg.size.width;
+		window_.height = outputCfg.size.height;
+	}
 
 	/*
 	 * Pass the full window, including its offset. SwStatsCpu applies
@@ -352,6 +367,12 @@ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
 	outputBufferCount_ = outputCfg.bufferCount;
 
 	return 0;
+}
+
+void DebayerEGL::setTransform(Transform transform)
+{
+	LOG(Debayer, Debug) << "Debayer transform set to " << static_cast<int>(transform);
+	transform_ = transform;
 }
 
 Size DebayerEGL::patternSize(PixelFormat inputFormat)
@@ -459,6 +480,7 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
 	glUniform2fv(textureUniformStep_, 1, Step);
 	glUniform1f(textureUniformStrideFactor_, Stride);
 	glUniformMatrix4fv(textureUniformProjMatrix_, 1, GL_FALSE, projMatrix);
+	glUniform1f(textureUniformRotate_, rotated() ? 1.0f : 0.0f);
 
 	LOG(Debayer, Debug) << "vertexIn " << attributeVertex_ << " textureIn " << attributeTexture_
 			    << " tex_y " << textureUniformBayerDataIn_
@@ -613,7 +635,15 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
 	egl_.attachTextureToFBO(*eglImageOut);
 	setShaderVariableValues(*eglImageIn, params);
 
-	glViewport(0, 0, width_, height_);
+	/*
+	 * The viewport is the canvas the input frame is scaled into, and the
+	 * output buffer crops it.  A rotating transform swaps the canvas
+	 * extents along with the frame.
+	 */
+	if (rotated())
+		glViewport(0, 0, height_, width_);
+	else
+		glViewport(0, 0, width_, height_);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLE_FAN, 0, DEBAYER_OPENGL_COORDS);
 
@@ -747,10 +777,20 @@ SizeRange DebayerEGL::sizes(PixelFormat inputFormat, const Size &inputSize)
 		return {};
 	}
 
-	return SizeRange(Size(patternSize.width, patternSize.height),
-			 Size((inputSize.width - 2 * patternSize.width) & ~(patternSize.width - 1),
-			      (inputSize.height - 2 * borderHeight) & ~(patternSize.height - 1)),
-			 patternSize.width, patternSize.height);
+	SizeRange range(Size(patternSize.width, patternSize.height),
+			Size((inputSize.width - 2 * patternSize.width) & ~(patternSize.width - 1),
+			     (inputSize.height - 2 * borderHeight) & ~(patternSize.height - 1)),
+			patternSize.width, patternSize.height);
+
+	/*
+	 * A rotating transform swaps the output extents, report the rotated range
+	 * so that the pipeline sizes the output stream accordingly.
+	 */
+	if (rotated())
+		return SizeRange(range.min.transpose(), range.max.transpose(),
+				 patternSize.height, patternSize.width);
+
+	return range;
 }
 
 } /* namespace libcamera */

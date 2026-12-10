@@ -24,6 +24,7 @@
 
 #include <libcamera/geometry.h>
 #include <libcamera/pixel_format.h>
+#include <libcamera/transform.h>
 
 #include <libcamera/ipa/softisp_ipa_interface.h>
 #include <libcamera/ipa/softisp_ipa_proxy.h>
@@ -67,6 +68,13 @@ public:
 		      const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
 		      const ipa::softisp::IPAConfigInfo &configInfo,
 		      ControlInfoMap *ipaControls);
+
+	/*
+	 * Set the transform the debayer has to apply to produce upright frames.
+	 * This must be called before the stream sizes are negotiated, as a
+	 * rotating transform swaps the output width and height.
+	 */
+	void setTransform(Transform transform);
 
 	int exportBuffers(const Stream *stream, unsigned int count,
 			  std::vector<std::unique_ptr<FrameBuffer>> *buffers);

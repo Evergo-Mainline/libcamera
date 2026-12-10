@@ -32,6 +32,7 @@
 #include <libcamera/pixel_format.h>
 #include <libcamera/property_ids.h>
 #include <libcamera/stream.h>
+#include <libcamera/transform.h>
 
 #include "libcamera/internal/camera.h"
 #include "libcamera/internal/camera_manager.h"
@@ -644,6 +645,44 @@ int SimpleCameraData::init()
 	if (ret < 0)
 		return ret;
 
+	properties_ = sensor_->properties();
+
+	/*
+	 * The S5KJN1 module is mounted rotated relative to the device natural
+	 * orientation.  The sensor is instantiated by the vendor imgsensor
+	 * driver and has no firmware node of its own, so CameraSensor cannot
+	 * read a rotation property from the device tree; supply it here.
+	 */
+	if (!properties_.get(properties::Rotation).has_value())
+		properties_.set(properties::Rotation, 90);
+
+	/*
+	 * A raw sensor cannot be transformed, so the debayer is the component
+	 * that has to compensate for the mounting rotation.  This has to happen
+	 * before the pipeline configurations are enumerated below, as a
+	 * rotating transform swaps the output width and height and therefore
+	 * changes the sizes advertised to applications.
+	 */
+	if (swIsp_) {
+		Transform transform = Transform::Identity;
+
+		switch (properties_.get(properties::Rotation).value_or(0)) {
+		case 90:
+			transform = Transform::Rot270;
+			break;
+		case 180:
+			transform = Transform::Rot180;
+			break;
+		case 270:
+			transform = Transform::Rot90;
+			break;
+		default:
+			break;
+		}
+
+		swIsp_->setTransform(transform);
+	}
+
 	/*
 	 * Generate the list of possible pipeline configurations by trying each
 	 * media bus format and size supported by the sensor.
@@ -665,17 +704,6 @@ int SimpleCameraData::init()
 		for (PixelFormat fmt : config.outputFormats)
 			formats_[fmt].push_back(&config);
 	}
-
-	properties_ = sensor_->properties();
-
-	/*
-	 * The S5KJN1 module is mounted rotated relative to the device natural
-	 * orientation.  The sensor is instantiated by the vendor imgsensor
-	 * driver and has no firmware node of its own, so CameraSensor cannot
-	 * read a rotation property from the device tree; supply it here.
-	 */
-	if (!properties_.get(properties::Rotation).has_value())
-		properties_.set(properties::Rotation, 90);
 
 	/* Find the first subdev that can generate a frame start signal, if any. */
 	frameStartEmitter_ = nullptr;

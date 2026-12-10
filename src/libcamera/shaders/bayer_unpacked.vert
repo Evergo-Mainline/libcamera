@@ -42,6 +42,9 @@ varying vec4            yCoord;
 
 uniform float stride_factor;
 
+/** Rotation to apply to the output: 0 for none, 1 for 90 degrees. */
+uniform float rotate;
+
 void main(void) {
     center.xy = vec2(textureIn.x * stride_factor, textureIn.y);
     center.zw = textureIn * tex_size + tex_bayer_first_red;
@@ -51,5 +54,13 @@ void main(void) {
     yCoord = center.y + vec4(-2.0 * tex_step.y,
                               -tex_step.y, tex_step.y, 2.0 * tex_step.y);
 
-    gl_Position = proj_matrix * vertexIn;
+    /*
+     * Rotating the vertex while leaving textureIn untouched keeps the Bayer
+     * phase the fragment shader derives from it unchanged.
+     */
+    vec4 position = vertexIn;
+    if (rotate > 0.5)
+        position = vec4(-vertexIn.y, vertexIn.x, vertexIn.z, vertexIn.w);
+
+    gl_Position = proj_matrix * position;
 }

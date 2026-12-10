@@ -62,6 +62,8 @@ public:
 
 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
 
+	void setTransform(Transform transform) override;
+
 private:
 	static int getInputConfig(PixelFormat inputFormat, DebayerInputConfig &config);
 	int initBayerShaders(PixelFormat inputFormat, PixelFormat outputFormat);
@@ -93,11 +95,15 @@ private:
 	float firstRed_y_;
 	GLint attributeVertex_;
 	GLint attributeTexture_;
+	/* Transform applied while producing the output frames */
+	Transform transform_ = Transform::Identity;
+	bool rotated() const { return !!(transform_ & Transform::Transpose); }
 	GLint textureUniformStep_;
 	GLint textureUniformSize_;
 	GLint textureUniformStrideFactor_;
 	GLint textureUniformBayerFirstRed_;
 	GLint textureUniformProjMatrix_;
+	GLint textureUniformRotate_;
 
 	GLint textureUniformBayerDataIn_;
 

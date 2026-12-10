@@ -283,6 +283,12 @@ uint32_t SoftwareIsp::preferredInputStride(const PixelFormat &inputFormat, const
  * \param[out] ipaControls The IPA controls to update
  * \return 0 on success, a negative errno on failure
  */
+void SoftwareIsp::setTransform(Transform transform)
+{
+	if (debayer_)
+		debayer_->setTransform(transform);
+}
+
 int SoftwareIsp::configure(const StreamConfiguration &inputCfg,
 			   const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
 			   const ipa::softisp::IPAConfigInfo &configInfo,
