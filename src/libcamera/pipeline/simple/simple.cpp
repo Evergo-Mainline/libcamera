@@ -652,16 +652,13 @@ int SimpleCameraData::init()
 	if (ret < 0)
 		return ret;
 
-	properties_ = sensor_->properties();
-
 	/*
-	 * The S5KJN1 module is mounted rotated relative to the device natural
-	 * orientation.  The sensor is instantiated by the vendor imgsensor
-	 * driver and has no firmware node of its own, so CameraSensor cannot
-	 * read a rotation property from the device tree; supply it here.
+	 * The mounting rotation comes from the sensor's
+	 * V4L2_CID_CAMERA_SENSOR_ROTATION control. CameraSensor always sets
+	 * properties::Rotation (to 0 when the control is missing), so there is
+	 * nothing to fill in here.
 	 */
-	if (!properties_.get(properties::Rotation).has_value())
-		properties_.set(properties::Rotation, 90);
+	properties_ = sensor_->properties();
 
 	/*
 	 * A raw sensor cannot be transformed, so the debayer is the component
@@ -1193,6 +1190,20 @@ CameraConfiguration::Status SimpleCameraConfiguration::validate()
 
 	Orientation requestedOrientation = orientation;
 	combinedTransform_ = sensor->computeTransform(&orientation);
+
+	/*
+	 * The software ISP rotates processed streams after the sensor, so the
+	 * frames delivered to the application have the sensor orientation
+	 * with the debayer transform applied on top. Report that, otherwise
+	 * applications honouring the orientation (PipeWire turns it into
+	 * SPA_META_VideoTransform) rotate the already upright frames a second
+	 * time. Raw streams are not rotated, so leave the orientation alone
+	 * when one is requested.
+	 */
+	if (data_->debayerTransform_ != Transform::Identity &&
+	    std::none_of(config_.begin(), config_.end(), isRaw))
+		orientation = orientation * data_->debayerTransform_;
+
 	if (orientation != requestedOrientation)
 		status = Adjusted;
 
