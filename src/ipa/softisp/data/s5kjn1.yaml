@@ -9,6 +9,17 @@ algorithms:
   - BlackLevel:
       blackLevel: 4096
   - Awb:
+      # Reference R/B gains per illuminant, extracted from the AWB block of
+      # the vendor tuning library (s5kjn1sunny_mipi_raw_tuning.so).  The G
+      # gain is normalised to 1.0.  Only used for manual colour temperature,
+      # the automatic estimate runs on its own.
+      colourGains:
+        - ct: 2865
+          gains: [ 0.98, 2.20 ]
+        - ct: 5000
+          gains: [ 1.32, 1.97 ]
+        - ct: 6500
+          gains: [ 1.63, 1.36 ]
   # Colour matrices for the software ISP.  Rows sum to 1 so a neutral stays
   # neutral.  Kept deliberately mild; the first high-saturation matrix raised
   # mean saturation from 25% to 50% and was visibly over-saturated on device.
@@ -18,14 +29,17 @@ algorithms:
           ccm: [ 1.20, -0.12, -0.08,
                 -0.10,  1.22, -0.12,
                 -0.04, -0.11,  1.15 ]
+          offsets: [ 0, 0, 0 ]
         - ct: 5080
           ccm: [ 1.16, -0.10, -0.06,
                 -0.08,  1.18, -0.10,
                 -0.03, -0.09,  1.12 ]
+          offsets: [ 0, 0, 0 ]
         - ct: 6500
           ccm: [ 1.12, -0.08, -0.04,
                 -0.06,  1.14, -0.08,
                 -0.02, -0.07,  1.09 ]
+          offsets: [ 0, 0, 0 ]
   - Adjust:
   - Agc:
       # Keep the frame rate at 30 fps: without this the AGC happily trades
