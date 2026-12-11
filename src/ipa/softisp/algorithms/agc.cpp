@@ -133,6 +133,15 @@ void Agc::process(IPAContext &context,
 		  const SwIspStats *stats,
 		  ControlList &metadata)
 {
+	/*
+	 * While the autofocus is hunting the AGC has to hold still.  Moving the
+	 * lens changes the frame statistics, the AGC chases them, and the gain
+	 * change moves the noise floor the sharpness metric is built on, so the
+	 * search would be comparing frames that are not comparable.
+	 */
+	if (context.activeState.af.lockExposure)
+		return;
+
 	if (stats->valid) {
 		/* \todo The histogram should come already adjusted. */
 		auto histogram = stats->yHistogram;

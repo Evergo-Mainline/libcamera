@@ -57,6 +57,15 @@ struct IPAActiveState {
 		std::optional<float> saturation;
 	} knobs;
 
+	struct {
+		/*
+		 * Set by the autofocus algorithm while it is hunting: the AGC
+		 * holds the exposure and gain so the frames the search compares
+		 * are exposed the same way.
+		 */
+		bool lockExposure = false;
+	} af;
+
 	ipa::lsc::ActiveState lsc;
 };
 

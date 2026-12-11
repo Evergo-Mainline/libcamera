@@ -6,6 +6,7 @@
 #include "af.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <libcamera/base/log.h>
 
@@ -38,6 +39,8 @@ int Af::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
 		settleFrames_ = *value;
 	if (auto value = tuningData["measureFrames"].get<unsigned int>())
 		measureFrames_ = *value;
+	if (auto value = tuningData["agcSettleFrames"].get<unsigned int>())
+		agcSettleFrames_ = *value;
 	if (auto value = tuningData["monitorFrames"].get<unsigned int>())
 		monitorFrames_ = *value;
 	if (auto value = tuningData["minStep"].get<unsigned int>())
@@ -71,6 +74,12 @@ int Af::configure([[maybe_unused]] IPAContext &context,
 	samples_ = 0;
 	phase_ = Phase::Settle;
 
+	lastExposure_ = 0;
+	lastGain_ = 0.0;
+	stableCount_ = 0;
+	aeReady_ = false;
+	context.activeState.af.lockExposure = false;
+
 	return 0;
 }
 
@@ -95,6 +104,35 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
 	metadata.set(controls::LensPosition, position_);
 
 	const bool usable = stats->valid && stats->focusCount_ > 0;
+
+	/*
+	 * The sharpness ratio is only comparable between frames when the image
+	 * brightness is steady.  A change of gain changes how much noise the
+	 * frame carries, and noise looks exactly like the high frequency detail
+	 * the metric is built from.  Right after the stream starts the AGC is
+	 * still walking the gain down from its initial value, so measuring then
+	 * picks a position that is meaningless once the gain settles.
+	 */
+	if (!agcSteady(frameContext)) {
+		aeReady_ = false;
+		context.activeState.af.lockExposure = false;
+
+		if (phase_ != Phase::Done) {
+			counter_ = 0;
+			accumulator_ = 0.0;
+			samples_ = 0;
+			phase_ = Phase::Settle;
+		}
+		return;
+	}
+
+	/*
+	 * The exposure is steady: hold it there for as long as the search runs,
+	 * so that the lens moving is the only thing that changes between the
+	 * frames the algorithm compares.
+	 */
+	aeReady_ = true;
+	context.activeState.af.lockExposure = phase_ != Phase::Done;
 
 	switch (phase_) {
 	case Phase::Settle:
@@ -164,6 +202,29 @@ double Af::metric(const IPAContext &context, const SwIspStats *stats) const
 		return 0.0;
 
 	return static_cast<double>(stats->focusSum_) / denominator;
+}
+
+/**
+ * \brief Check whether the exposure and gain have been steady for a while
+ *
+ * The AGC nudges the gain by a fraction of a percent on every frame even when
+ * it has converged, so this allows a small tolerance; anything beyond that is
+ * still a transient.
+ */
+bool Af::agcSteady(const IPAFrameContext &frameContext)
+{
+	const uint32_t exposure = frameContext.sensor.exposure;
+	const double gain = frameContext.sensor.gain;
+
+	const bool same = lastExposure_ != 0 && exposure == lastExposure_ &&
+			  std::abs(gain - lastGain_) <= lastGain_ * 0.03;
+
+	lastExposure_ = exposure;
+	lastGain_ = gain;
+
+	stableCount_ = same ? stableCount_ + 1 : 0;
+
+	return stableCount_ >= agcSettleFrames_;
 }
 
 void Af::startSearch()

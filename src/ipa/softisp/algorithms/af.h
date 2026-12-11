@@ -47,6 +47,7 @@ public:
 
 private:
 	double metric(const IPAContext &context, const SwIspStats *stats) const;
+	bool agcSteady(const IPAFrameContext &frameContext);
 
 	void startSearch();
 	void moveTo(int32_t position);
@@ -61,11 +62,18 @@ private:
 	/* Tuning parameters. */
 	unsigned int settleFrames_ = 2;
 	unsigned int measureFrames_ = 3;
+	unsigned int agcSettleFrames_ = 6;
 	unsigned int monitorFrames_ = 30;
 	unsigned int minStep_ = 16;
 	unsigned int maxIterations_ = 40;
 	double refocusThreshold_ = 0.75;
 	bool enabled_ = false;
+
+	/* Exposure stability tracking. */
+	uint32_t lastExposure_ = 0;
+	double lastGain_ = 0.0;
+	unsigned int stableCount_ = 0;
+	bool aeReady_ = false;
 
 	/* Search state. */
 	Phase phase_ = Phase::Settle;

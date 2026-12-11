@@ -60,6 +60,11 @@ algorithms:
       # measurement keeps a full search under six seconds at 11 fps.
       settleFrames: 1
       measureFrames: 2
+      # Frames the exposure and gain must stay put before a measurement is
+      # trusted.  Right after the stream starts the AGC walks the gain down
+      # from its initial value, and a changing gain changes the amount of
+      # noise, which the sharpness metric cannot tell apart from real detail.
+      agcSettleFrames: 6
       # Frames between two sharpness checks once focus has converged.
       monitorFrames: 30
       # Stop halving the step below this many DAC counts.
