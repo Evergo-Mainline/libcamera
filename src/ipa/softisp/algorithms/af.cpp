@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include <libcamera/base/log.h>
 
@@ -23,7 +24,13 @@ namespace {
 constexpr int32_t kMinPosition = 0;
 constexpr int32_t kMaxPosition = 1023;
 constexpr int32_t kStartPosition = 512;
-constexpr int32_t kCoarseStep = 128;
+
+/*
+ * Step of each sweep round.  The first round covers the whole range, every
+ * later one only the neighbourhood of the best position found so far, so the
+ * total is a global search followed by two refinements.
+ */
+constexpr int32_t kRoundSteps[] = { 128, 32, 8 };
 
 } /* namespace */
 
@@ -43,10 +50,8 @@ int Af::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
 		agcSettleFrames_ = *value;
 	if (auto value = tuningData["monitorFrames"].get<unsigned int>())
 		monitorFrames_ = *value;
-	if (auto value = tuningData["minStep"].get<unsigned int>())
-		minStep_ = *value;
-	if (auto value = tuningData["maxIterations"].get<unsigned int>())
-		maxIterations_ = *value;
+	if (auto value = tuningData["maxMeasurements"].get<unsigned int>())
+		maxMeasurements_ = *value;
 	if (auto value = tuningData["refocusThreshold"].get<double>())
 		refocusThreshold_ = *value;
 
@@ -60,25 +65,21 @@ int Af::configure([[maybe_unused]] IPAContext &context,
 {
 	position_ = kStartPosition;
 	bestPosition_ = kStartPosition;
-	direction_ = 1;
-	step_ = kCoarseStep;
 	bestMetric_ = 0.0;
-	previousMetric_ = 0.0;
-	iterations_ = 0;
+
+	round_ = 0;
+	measurements_ = 0;
 
 	monitor_ = 0.0;
 	monitorCount_ = 0;
-
-	counter_ = 0;
-	accumulator_ = 0.0;
-	samples_ = 0;
-	phase_ = Phase::Settle;
 
 	lastExposure_ = 0;
 	lastGain_ = 0.0;
 	stableCount_ = 0;
 	aeReady_ = false;
 	context.activeState.af.lockExposure = false;
+
+	startRound();
 
 	return 0;
 }
@@ -229,19 +230,50 @@ bool Af::agcSteady(const IPAFrameContext &frameContext)
 
 void Af::startSearch()
 {
-	step_ = kCoarseStep;
-	direction_ = 1;
-	previousMetric_ = 0.0;
 	bestMetric_ = 0.0;
 	bestPosition_ = position_;
-	iterations_ = 0;
 
-	counter_ = 0;
-	accumulator_ = 0.0;
-	samples_ = 0;
-	phase_ = Phase::Settle;
+	round_ = 0;
+	measurements_ = 0;
 
 	LOG(IPASoftIspAf, Info) << "searching from " << position_;
+
+	startRound();
+}
+
+/**
+ * \brief Build the plan of the current sweep round and move to its first entry
+ *
+ * The first round covers the whole range so that a peak at either end is
+ * found, which a hill climb would miss.  Every later round walks the
+ * neighbourhood of the best position so far with a smaller step.
+ */
+void Af::startRound()
+{
+	const int32_t step = kRoundSteps[round_];
+	int32_t low;
+	int32_t high;
+
+	if (round_ == 0) {
+		low = kMinPosition;
+		high = kMaxPosition;
+	} else {
+		const int32_t span = kRoundSteps[round_ - 1];
+		low = std::max(kMinPosition, bestPosition_ - span);
+		high = std::min(kMaxPosition, bestPosition_ + span);
+	}
+
+	planCount_ = 0;
+	for (int32_t p = low; p <= high && planCount_ < kMaxPlan; p += step)
+		plan_[planCount_++] = p;
+
+	/* Make sure the end of the range is visited even when it does not fall
+	 * on the grid, which is always the case for 1023. */
+	if (planCount_ > 0 && plan_[planCount_ - 1] != high && planCount_ < kMaxPlan)
+		plan_[planCount_++] = high;
+
+	planIndex_ = 0;
+	moveTo(plan_[planIndex_]);
 }
 
 void Af::moveTo(int32_t position)
@@ -256,7 +288,7 @@ void Af::moveTo(int32_t position)
 
 void Af::evaluate(double value)
 {
-	iterations_++;
+	measurements_++;
 
 	if (value > bestMetric_) {
 		bestMetric_ = value;
@@ -266,45 +298,30 @@ void Af::evaluate(double value)
 	LOG(IPASoftIspAf, Debug)
 		<< "position " << position_ << " metric " << value
 		<< " best " << bestMetric_ << " at " << bestPosition_
-		<< " step " << step_;
+		<< " round " << round_ << " step " << kRoundSteps[round_];
 
-	const bool climbing = value >= previousMetric_;
-	const bool exhausted = iterations_ >= maxIterations_;
+	planIndex_++;
 
-	if (climbing && !exhausted) {
-		previousMetric_ = value;
-
-		int32_t next = position_ + direction_ * step_;
-		if (next >= kMinPosition && next <= kMaxPosition) {
-			moveTo(next);
-			return;
-		}
-
-		/* Ran off the end of the range, come back the other way. */
-		direction_ = -direction_;
-	}
-
-	/*
-	 * The metric went down, so the peak is behind us: halve the step and
-	 * go back to the best position seen so far.  Repeat until the steps get
-	 * small enough to call it converged.
-	 */
-	if (step_ > static_cast<int32_t>(minStep_) && !exhausted) {
-		step_ /= 2;
-		direction_ = -direction_;
-		previousMetric_ = 0.0;
-		moveTo(bestPosition_);
+	if (planIndex_ < planCount_ && measurements_ < maxMeasurements_) {
+		moveTo(plan_[planIndex_]);
 		return;
 	}
 
-	step_ = kCoarseStep;
+	round_++;
+
+	if (round_ < std::size(kRoundSteps) && measurements_ < maxMeasurements_) {
+		startRound();
+		return;
+	}
+
 	moveTo(bestPosition_);
 	phase_ = Phase::Done;
 	monitor_ = bestMetric_;
 	monitorCount_ = 0;
 
 	LOG(IPASoftIspAf, Info)
-		<< "converged at " << bestPosition_ << ", metric " << bestMetric_;
+		<< "converged at " << bestPosition_ << ", metric " << bestMetric_
+		<< " after " << measurements_ << " measurements";
 }
 
 REGISTER_IPA_ALGORITHM(Af, "Af")

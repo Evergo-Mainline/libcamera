@@ -28,6 +28,12 @@ namespace ipa::softisp::algorithms {
  * of the Bayer frame.  Their ratio, once the black level is removed, is
  * independent of exposure time and gain, so the AGC adjusting the image while
  * the lens moves does not look like a change of focus.
+ *
+ * The search sweeps the whole range in a few rounds of decreasing step size.
+ * A plain hill climb is cheaper, but it stops at the first local maximum it
+ * runs into and a scene without much detail has plenty of those: measured on
+ * the S5KJN1 the climb ended at 768 on an outdoor scene whose real peak was
+ * nowhere near it, and the photos came out visibly out of focus.
  */
 class Af : public Algorithm
 {
@@ -46,26 +52,26 @@ public:
 		     ControlList &metadata) override;
 
 private:
-	double metric(const IPAContext &context, const SwIspStats *stats) const;
-	bool agcSteady(const IPAFrameContext &frameContext);
-
-	void startSearch();
-	void moveTo(int32_t position);
-	void evaluate(double value);
-
 	enum class Phase {
 		Settle,
 		Measure,
 		Done,
 	};
 
+	double metric(const IPAContext &context, const SwIspStats *stats) const;
+	bool agcSteady(const IPAFrameContext &frameContext);
+
+	void startSearch();
+	void startRound();
+	void moveTo(int32_t position);
+	void evaluate(double value);
+
 	/* Tuning parameters. */
-	unsigned int settleFrames_ = 2;
-	unsigned int measureFrames_ = 3;
+	unsigned int settleFrames_ = 1;
+	unsigned int measureFrames_ = 2;
 	unsigned int agcSettleFrames_ = 6;
 	unsigned int monitorFrames_ = 30;
-	unsigned int minStep_ = 16;
-	unsigned int maxIterations_ = 40;
+	unsigned int maxMeasurements_ = 60;
 	double refocusThreshold_ = 0.75;
 	bool enabled_ = false;
 
@@ -83,11 +89,15 @@ private:
 
 	int32_t position_ = 512;
 	int32_t bestPosition_ = 512;
-	int32_t direction_ = 1;
-	int32_t step_ = 128;
 	double bestMetric_ = 0.0;
-	double previousMetric_ = 0.0;
-	unsigned int iterations_ = 0;
+
+	unsigned int round_ = 0;
+	unsigned int measurements_ = 0;
+
+	static constexpr unsigned int kMaxPlan = 16;
+	int32_t plan_[kMaxPlan] = {};
+	unsigned int planCount_ = 0;
+	unsigned int planIndex_ = 0;
 
 	double monitor_ = 0.0;
 	unsigned int monitorCount_ = 0;

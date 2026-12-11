@@ -72,9 +72,9 @@ algorithms:
       agcSettleFrames: 6
       # Frames between two sharpness checks once focus has converged.
       monitorFrames: 30
-      # Stop halving the step below this many DAC counts.
-      minStep: 16
-      maxIterations: 40
+      # Safety bound on the whole search, three rounds of 9 points should need
+      # far fewer than this.
+      maxMeasurements: 60
       # Search again when the sharpness falls this far below the best value.
       refocusThreshold: 0.75
 ...
