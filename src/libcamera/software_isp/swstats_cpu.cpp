@@ -186,7 +186,11 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
 	uint64_t sumR = 0;                \
 	uint64_t sumG = 0;                \
 	uint64_t sumB = 0;                \
-	uint64_t nSamples = 0;
+	uint64_t nSamples = 0;            \
+	uint64_t focusSum = 0;            \
+	uint64_t focusLevel = 0;          \
+	uint64_t focusCount = 0;          \
+	int prevGreen = -1;
 
 #define SWSTATS_ACCUMULATE_LINE_STATS(div)      \
 	if (r < kSaturationThreshold * (div) && \
@@ -203,11 +207,36 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
 	yVal += b * kBlueYMul;                  \
 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++;
 
+/*
+ * Focus metric, on the two green pixels of the block before they are averaged.
+ * They are diagonal neighbours, so |g - g2| is a high-pass term. The green sum
+ * of the previous sampled block on the line (4 pixels to the left) adds a
+ * horizontal term. Pairs with a clipped green carry no detail and are skipped,
+ * and they break the horizontal chain.
+ */
+#define SWSTATS_ACCUMULATE_FOCUS(div)                                         \
+	if (g < kSaturationThreshold * (div) &&                               \
+	    g2 < kSaturationThreshold * (div)) {                              \
+		const int green = g + g2;                                     \
+		focusSum += g > g2 ? g - g2 : g2 - g;                         \
+		if (prevGreen >= 0)                                           \
+			focusSum += (green > prevGreen ? green - prevGreen     \
+						       : prevGreen - green) / 2; \
+		focusLevel += green;                                          \
+		focusCount++;                                                 \
+		prevGreen = green;                                            \
+	} else {                                                              \
+		prevGreen = -1;                                               \
+	}
+
 #define SWSTATS_FINISH_LINE_STATS() \
 	stats.sum_.r() += sumR;     \
 	stats.sum_.g() += sumG;     \
 	stats.sum_.b() += sumB;     \
-	stats.numPixels_ += nSamples;
+	stats.numPixels_ += nSamples; \
+	stats.focusSum_ += focusSum;  \
+	stats.focusLevel_ += focusLevel; \
+	stats.focusCount_ += focusCount;
 
 void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats)
 {
@@ -225,6 +254,8 @@ void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats)
 		g = src0[x + 1];
 		g2 = src1[x];
 		r = src1[x + 1];
+
+		SWSTATS_ACCUMULATE_FOCUS(1)
 
 		g = (g + g2) / 2;
 
@@ -251,6 +282,8 @@ void SwStatsCpu::statsBGGR10Line0(const uint8_t *src[], SwIspStats &stats)
 		g2 = src1[x];
 		r = src1[x + 1];
 
+		SWSTATS_ACCUMULATE_FOCUS(4)
+
 		g = (g + g2) / 2;
 
 		/* divide Y by 4 for 10 -> 8 bpp value */
@@ -276,6 +309,8 @@ void SwStatsCpu::statsBGGR12Line0(const uint8_t *src[], SwIspStats &stats)
 		g = src0[x + 1];
 		g2 = src1[x];
 		r = src1[x + 1];
+
+		SWSTATS_ACCUMULATE_FOCUS(16)
 
 		g = (g + g2) / 2;
 
@@ -304,6 +339,8 @@ void SwStatsCpu::statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats)
 		g = src0[x + 1];
 		g2 = src1[x];
 		r = src1[x + 1];
+		SWSTATS_ACCUMULATE_FOCUS(1)
+
 		g = (g + g2) / 2;
 		/* Data is already 8 bits, divide by 1 */
 		SWSTATS_ACCUMULATE_LINE_STATS(1)
@@ -330,6 +367,8 @@ void SwStatsCpu::statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats)
 		b = src0[x + 1];
 		r = src1[x];
 		g2 = src1[x + 1];
+		SWSTATS_ACCUMULATE_FOCUS(1)
+
 		g = (g + g2) / 2;
 		/* Data is already 8 bits, divide by 1 */
 		SWSTATS_ACCUMULATE_LINE_STATS(1)
@@ -355,6 +394,8 @@ void SwStatsCpu::statsBGGR12PLine0(const uint8_t *src[], SwIspStats &stats)
 		g = src0[x + 1];
 		g2 = src1[x];
 		r = src1[x + 1];
+
+		SWSTATS_ACCUMULATE_FOCUS(1)
 
 		g = (g + g2) / 2;
 
@@ -382,6 +423,8 @@ void SwStatsCpu::statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats)
 		r = src1[x];
 		g2 = src1[x + 1];
 
+		SWSTATS_ACCUMULATE_FOCUS(1)
+
 		g = (g + g2) / 2;
 
 		SWSTATS_ACCUMULATE_LINE_STATS(1)
@@ -408,6 +451,9 @@ void SwStatsCpu::startFrame(uint32_t frame)
 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
 		s.numPixels_ = 0;
 		s.yHistogram.fill(0);
+		s.focusSum_ = 0;
+		s.focusLevel_ = 0;
+		s.focusCount_ = 0;
 	}
 }
 
@@ -426,14 +472,22 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
 		sharedStats_->numPixels_ = 0;
 		sharedStats_->yHistogram.fill(0);
+		sharedStats_->focusSum_ = 0;
+		sharedStats_->focusLevel_ = 0;
+		sharedStats_->focusCount_ = 0;
 		for (const auto &s : stats_) {
 			sharedStats_->sum_ += s.sum_;
 			sharedStats_->numPixels_ += s.numPixels_;
 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
 				sharedStats_->yHistogram[j] += s.yHistogram[j];
+			sharedStats_->focusSum_ += s.focusSum_;
+			sharedStats_->focusLevel_ += s.focusLevel_;
+			sharedStats_->focusCount_ += s.focusCount_;
 		}
 
 		sharedStats_->sum_ >>= sumShift_;
+		sharedStats_->focusSum_ >>= sumShift_;
+		sharedStats_->focusLevel_ >>= sumShift_;
 	}
 
 	sharedStats_->valid = valid;

@@ -56,6 +56,28 @@ struct SwIspStats {
 	 * \brief A histogram of luminance values of all the sampled pixels
 	 */
 	Histogram yHistogram;
+	/**
+	 * \brief Focus metric numerator, in raw sensor units
+	 *
+	 * For every sampled 2x2 block whose two green pixels are unsaturated,
+	 * the absolute difference between those two greens (diagonal
+	 * neighbours) plus half the absolute difference between the block's
+	 * green sum and the one of the previous sampled block on the same line.
+	 */
+	uint64_t focusSum_;
+	/**
+	 * \brief Focus metric denominator: sum of the green pairs that
+	 * contributed to \a focusSum_, black level included
+	 *
+	 * Once the black level (2 * focusCount_ * level) is subtracted,
+	 * focusSum_ / focusLevel_ does not depend on exposure time or gain.
+	 * Both values are scaled to 8 bits, like \a sum_.
+	 */
+	uint64_t focusLevel_;
+	/**
+	 * \brief Number of green pairs accumulated in \a focusLevel_
+	 */
+	uint64_t focusCount_;
 };
 
 } /* namespace libcamera */
