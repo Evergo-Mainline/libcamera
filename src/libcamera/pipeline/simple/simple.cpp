@@ -35,6 +35,7 @@
 #include <libcamera/transform.h>
 
 #include "libcamera/internal/camera.h"
+#include "libcamera/internal/camera_lens.h"
 #include "libcamera/internal/camera_manager.h"
 #include "libcamera/internal/camera_sensor.h"
 #include "libcamera/internal/camera_sensor_properties.h"
@@ -350,6 +351,7 @@ public:
 	 */
 	std::list<Entity> entities_;
 	std::unique_ptr<CameraSensor> sensor_;
+	CameraLens *lens_ = nullptr;
 	V4L2VideoDevice *video_;
 	V4L2Subdevice *frameStartEmitter_;
 
@@ -575,6 +577,16 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
 	sensor_ = CameraSensorFactoryBase::create(sensor);
 	if (!sensor_)
 		return;
+
+	/*
+	 * The IPA decides where the focus lens should be but cannot reach it, so
+	 * the pipeline applies the position from the IPA parameters on every
+	 * frame.  A lens is only present for sensors that declare one.
+	 */
+	lens_ = sensor_->focusLens();
+	if (lens_)
+		LOG(SimplePipeline, Debug)
+			<< "Found lens '" << lens_->model() << "'";
 
 	const CameraSensorProperties::SensorDelays &delays = sensor_->sensorDelays();
 	std::unordered_map<uint32_t, DelayedControls::ControlParams> params = {
@@ -1073,6 +1085,11 @@ void SimpleCameraData::conversionOutputDone(FrameBuffer *buffer)
 
 void SimpleCameraData::ispStatsReady(uint32_t frame, uint32_t bufferId)
 {
+	const DebayerParams &params = swIsp_->debayerParams();
+
+	if (lens_ && params.lensPosition >= 0)
+		lens_->setFocusPosition(params.lensPosition);
+
 	swIsp_->processStats(frame, bufferId,
 			     delayedCtrls_->get(frame));
 }

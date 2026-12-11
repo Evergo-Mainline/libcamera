@@ -28,6 +28,15 @@ struct DebayerParams {
 	RGB<double> gains = RGB<double>({ 1.0, 1.0, 1.0 });
 
 	/**
+	 * \brief Focus lens position requested by the IPA, -1 for no change
+	 *
+	 * The AF algorithm runs in the IPA, which has no access to the lens
+	 * sub-device.  It parks the position it wants in the shared parameters
+	 * and the pipeline handler, which owns the CameraLens, applies it.
+	 */
+	int32_t lensPosition = -1;
+
+	/**
 	 * To prevent OpenGL alignment issues, the number of bytes in each row
 	 * must be a multiple of 4 (the initial value of GL_UNPACK_ALIGNMENT)
 	 * and lscLut is also aligned to 4 bytes.

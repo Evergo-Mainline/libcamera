@@ -77,6 +77,8 @@ public:
 	void processStats(const uint32_t frame, const uint32_t bufferId,
 			  const ControlList &sensorControls);
 
+	const DebayerParams &debayerParams() const { return debayerParams_; }
+
 	int start();
 	void stop();
 
