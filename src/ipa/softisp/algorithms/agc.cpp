@@ -27,6 +27,20 @@ namespace {
  */
 constexpr double kMaxDigitalGain = 2.0;
 
+/*
+ * Above this many output pixels the stream is a still capture rather than a
+ * preview: the largest preview size is 2112x2816, so 7 Mpixels leaves a clear
+ * gap and still catches 2688x3584 and anything bigger.
+ */
+constexpr unsigned int kStillSizeThreshold = 7000000;
+
+/*
+ * How much longer the exposure may get for a still.  At 2688x3584 the ISP
+ * already takes about 200 ms per frame, so a cap of four times the preview
+ * 33 ms fits inside the frame time without costing any frame rate.
+ */
+constexpr double kStillExposureFactor = 4.0;
+
 class AgcTraits : public AgcMeanLuminance::Traits
 {
 public:
@@ -68,11 +82,28 @@ int Agc::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &co
 {
         IPACameraSensorInfo sensorInfo = context.sensorInfo;
 
-        if (maxFrameDurationMs_) {
-                const double lineDuration =
-                        static_cast<double>(sensorInfo.minLineLength) / sensorInfo.pixelRate;
-                const uint32_t maxFrameLength =
-                        *maxFrameDurationMs_ / 1000.0 / lineDuration;
+	/*
+	 * A large output is a still capture.  Nothing needs it to run fast, and a
+	 * longer exposure is the cheapest way to a cleaner picture in low light,
+	 * so allow up to four times the preview cap once the stream is bigger than
+	 * the largest preview size.  The frame time at that size is already long
+	 * enough to hold the extra exposure, so nothing gets slower.
+	 */
+	std::optional<double> maxFrameDurationMs = maxFrameDurationMs_;
+	if (maxFrameDurationMs &&
+	    configInfo.outputWidth * configInfo.outputHeight > kStillSizeThreshold)
+		maxFrameDurationMs = *maxFrameDurationMs * kStillExposureFactor;
+
+	LOG(IPASoftIspExposure, Info)
+		<< "Output size " << configInfo.outputWidth << "x"
+		<< configInfo.outputHeight << " -> cap "
+		<< (maxFrameDurationMs ? *maxFrameDurationMs : 0.0) << " ms";
+
+	if (maxFrameDurationMs) {
+		const double lineDuration =
+			static_cast<double>(sensorInfo.minLineLength) / sensorInfo.pixelRate;
+		const uint32_t maxFrameLength =
+			*maxFrameDurationMs / 1000.0 / lineDuration;
 
                 /*
                  * The frame length can never be shorter than the minimum the
@@ -89,7 +120,7 @@ int Agc::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &co
 
                 LOG(IPASoftIspExposure, Info)
                         << "Capping the frame length to " << sensorInfo.maxFrameLength
-                        << " lines (" << *maxFrameDurationMs_ << " ms)";
+			<< " lines (" << *maxFrameDurationMs << " ms)";
         }
 
         return agc_.configure(context.configuration.agc, context.activeState.agc, {

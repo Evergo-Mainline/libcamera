@@ -1725,6 +1725,16 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
 	} else {
 		ipa::softisp::IPAConfigInfo configInfo;
 		configInfo.sensorControls = data->sensor_->controls();
+
+		for (const auto &cfg : outputCfgs) {
+			const Size &size = cfg.get().size;
+			if (size.width * size.height >
+			    configInfo.outputWidth * configInfo.outputHeight) {
+				configInfo.outputWidth = size.width;
+				configInfo.outputHeight = size.height;
+			}
+		}
+
 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo, &data->controlInfo_);
 	}
 }

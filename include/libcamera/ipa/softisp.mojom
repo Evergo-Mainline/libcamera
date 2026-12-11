@@ -10,6 +10,15 @@ import "include/libcamera/ipa/core.mojom";
 
 struct IPAConfigInfo {
 	libcamera.ControlInfoMap sensorControls;
+        /*
+         * Largest stream the camera will produce.  A large output is a still
+         * capture, so the IPA may trade frame rate for a cleaner picture; a
+         * small one is the preview and has to stay smooth.  Kept as plain
+         * scalars: the libcamera.Size serializer does not survive this
+         * interface, the IPA received garbage for it.
+         */
+        uint32 outputWidth;
+        uint32 outputHeight;
 };
 
 interface IPASoftIspInterface {
