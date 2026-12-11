@@ -193,6 +193,19 @@ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaCo
 {
 	context_.sensorControls = configInfo.sensorControls;
 
+	/*
+	 * The sensor information captured at init() describes the mode the sensor
+	 * powered up in, not the one the pipeline just selected.  Refresh the
+	 * timing so the algorithms size their limits against the running mode.
+	 */
+	if (configInfo.sensorLineLength) {
+		context_.sensorInfo.minLineLength = configInfo.sensorLineLength;
+		context_.sensorInfo.maxLineLength = configInfo.sensorLineLength;
+		context_.sensorInfo.minFrameLength = configInfo.sensorFrameLength;
+		context_.sensorInfo.maxFrameLength = configInfo.sensorMaxFrameLength;
+		context_.sensorInfo.pixelRate = configInfo.sensorPixelRate;
+	}
+
 	/* Clear the IPA context before the streaming session. */
 	context_.configuration = {};
 	context_.activeState = {};

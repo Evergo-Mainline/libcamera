@@ -1726,6 +1726,11 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
 		ipa::softisp::IPAConfigInfo configInfo;
 		configInfo.sensorControls = data->sensor_->controls();
 
+		configInfo.sensorLineLength = sensorInfo.minLineLength;
+		configInfo.sensorFrameLength = sensorInfo.minFrameLength;
+		configInfo.sensorMaxFrameLength = sensorInfo.maxFrameLength;
+		configInfo.sensorPixelRate = sensorInfo.pixelRate;
+
 		for (const auto &cfg : outputCfgs) {
 			const Size &size = cfg.get().size;
 			if (size.width * size.height >

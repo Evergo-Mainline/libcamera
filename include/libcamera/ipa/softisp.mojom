@@ -19,6 +19,16 @@ struct IPAConfigInfo {
          */
         uint32 outputWidth;
         uint32 outputHeight;
+        /*
+         * Timing of the sensor mode that is actually running.  The IPA gets a
+         * copy of the sensor information when it is initialised, and that copy
+         * still describes the mode the sensor powered up in, so hand the
+         * current one over on every configure().
+         */
+        uint32 sensorLineLength;
+        uint32 sensorFrameLength;
+        uint32 sensorMaxFrameLength;
+        uint64 sensorPixelRate;
 };
 
 interface IPASoftIspInterface {

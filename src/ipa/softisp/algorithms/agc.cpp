@@ -83,13 +83,28 @@ int Agc::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &co
         IPACameraSensorInfo sensorInfo = context.sensorInfo;
 
 	/*
+	 * The sensor mode sets the shortest frame it can deliver, and stretching
+	 * the frame length past that only costs frame rate.  The tuning value is
+	 * written for the slowest mode, so clamp it to the period of the mode that
+	 * is actually running: the 1080p mode is meant to deliver 60 fps, but a
+	 * 33.3 ms cap held it back to about 31.
+	 */
+	std::optional<double> maxFrameDurationMs = maxFrameDurationMs_;
+	if (maxFrameDurationMs) {
+		const double modeFrameDurationMs =
+			1000.0 * sensorInfo.minFrameLength * sensorInfo.minLineLength /
+			sensorInfo.pixelRate;
+
+		maxFrameDurationMs = std::min(*maxFrameDurationMs, modeFrameDurationMs);
+	}
+
+	/*
 	 * A large output is a still capture.  Nothing needs it to run fast, and a
 	 * longer exposure is the cheapest way to a cleaner picture in low light,
 	 * so allow up to four times the preview cap once the stream is bigger than
 	 * the largest preview size.  The frame time at that size is already long
 	 * enough to hold the extra exposure, so nothing gets slower.
 	 */
-	std::optional<double> maxFrameDurationMs = maxFrameDurationMs_;
 	if (maxFrameDurationMs &&
 	    configInfo.outputWidth * configInfo.outputHeight > kStillSizeThreshold)
 		maxFrameDurationMs = *maxFrameDurationMs * kStillExposureFactor;
