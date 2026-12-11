@@ -208,20 +208,23 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++;
 
 /*
- * Focus metric, on the two green pixels of the block before they are averaged.
- * They are diagonal neighbours, so |g - g2| is a high-pass term. The green sum
- * of the previous sampled block on the line (4 pixels to the left) adds a
- * horizontal term. Pairs with a clipped green carry no detail and are skipped,
- * and they break the horizontal chain.
+ * Focus metric, on the green sum of every sampled 2x2 block, compared with the
+ * previous sampled block on the line.  Four pixels apart is the scale the
+ * frame ends up displayed at after the downscale to the preview size, and at
+ * that scale the metric peaks where the preview looks sharpest.  The one pixel
+ * diagonal term that used to be added here did not: it only followed noise and
+ * aliasing.
+ *
+ * Pairs with a clipped green carry no detail and are skipped, and they break
+ * the horizontal chain.
  */
 #define SWSTATS_ACCUMULATE_FOCUS(div)                                         \
 	if (g < kSaturationThreshold * (div) &&                               \
 	    g2 < kSaturationThreshold * (div)) {                              \
 		const int green = g + g2;                                     \
-		focusSum += g > g2 ? g - g2 : g2 - g;                         \
 		if (prevGreen >= 0)                                           \
 			focusSum += (green > prevGreen ? green - prevGreen     \
-						       : prevGreen - green) / 2; \
+						      : prevGreen - green) / 2; \
 		focusLevel += green;                                          \
 		focusCount++;                                                 \
 		prevGreen = green;                                            \
@@ -480,7 +483,8 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
 			sharedStats_->numPixels_ += s.numPixels_;
 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
 				sharedStats_->yHistogram[j] += s.yHistogram[j];
-			sharedStats_->focusSum_ += s.focusSum_;
+		sharedStats_->focusSum_ += s.focusSum_;
+
 			sharedStats_->focusLevel_ += s.focusLevel_;
 			sharedStats_->focusCount_ += s.focusCount_;
 		}

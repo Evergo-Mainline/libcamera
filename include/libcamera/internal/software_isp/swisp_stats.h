@@ -60,9 +60,15 @@ struct SwIspStats {
 	 * \brief Focus metric numerator, in raw sensor units
 	 *
 	 * For every sampled 2x2 block whose two green pixels are unsaturated,
-	 * the absolute difference between those two greens (diagonal
-	 * neighbours) plus half the absolute difference between the block's
-	 * green sum and the one of the previous sampled block on the same line.
+	 * the absolute difference between the block's green sum and the one of
+	 * the previous sampled block on the same line.
+	 *
+	 * The difference is taken four pixels apart, not between neighbouring
+	 * pixels.  A one pixel scale term looks tempting, but measured on the
+	 * S5KJN1 it does not track focus at all: it is dominated by noise and
+	 * aliasing, and it made the autofocus converge on a position where the
+	 * photos were visibly out of focus.  At the four pixel scale the metric
+	 * peaks exactly where the downscaled preview looks sharpest.
 	 */
 	uint64_t focusSum_;
 	/**
