@@ -101,6 +101,10 @@ private:
 
 	double monitor_ = 0.0;
 	unsigned int monitorCount_ = 0;
+
+	/* Green level when the exposure was locked, to notice a scene change. */
+	double lockLevel_ = 0.0;
+	bool restartPending_ = false;
 };
 
 } /* namespace ipa::softisp::algorithms */

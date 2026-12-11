@@ -77,6 +77,8 @@ int Af::configure([[maybe_unused]] IPAContext &context,
 	lastGain_ = 0.0;
 	stableCount_ = 0;
 	aeReady_ = false;
+	lockLevel_ = 0.0;
+	restartPending_ = false;
 	context.activeState.af.lockExposure = false;
 
 	startRound();
@@ -135,6 +137,11 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
 	aeReady_ = true;
 	context.activeState.af.lockExposure = phase_ != Phase::Done;
 
+	if (restartPending_) {
+		restartPending_ = false;
+		startSearch();
+	}
+
 	switch (phase_) {
 	case Phase::Settle:
 		if (++counter_ < settleFrames_)
@@ -146,9 +153,36 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
 		phase_ = Phase::Measure;
 		return;
 
-	case Phase::Measure:
+	case Phase::Measure: {
 		if (!usable)
 			return;
+
+		const double level = static_cast<double>(stats->focusLevel_)
+				   / std::max(1.0, static_cast<double>(stats->focusCount_));
+
+		/*
+		 * The exposure is frozen for the whole search, which takes a few
+		 * seconds.  If the scene brightness changes under it - pointing the
+		 * camera at a bright screen, walking into daylight - the frames the
+		 * user sees, and any photo taken meanwhile, come out badly exposed
+		 * until the search ends.  Give the AGC back the control immediately
+		 * when that happens and start over once it has settled.
+		 */
+		if (lockLevel_ > 0.0 &&
+		    (level > lockLevel_ * 2.0 || level < lockLevel_ * 0.5)) {
+			LOG(IPASoftIspAf, Info)
+				<< "brightness jumped from " << lockLevel_ << " to " << level
+				<< ", handing the exposure back to the AGC";
+			context.activeState.af.lockExposure = false;
+			lockLevel_ = 0.0;
+			restartPending_ = true;
+			moveTo(bestPosition_);
+			phase_ = Phase::Done;
+			return;
+		}
+
+		if (samples_ == 0)
+			lockLevel_ = level;
 
 		accumulator_ += metric(context, stats);
 		samples_++;
@@ -158,6 +192,7 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
 
 		evaluate(accumulator_ / samples_);
 		return;
+	}
 
 	case Phase::Done:
 		if (!usable)
@@ -235,6 +270,7 @@ void Af::startSearch()
 
 	round_ = 0;
 	measurements_ = 0;
+	lockLevel_ = 0.0;
 
 	LOG(IPASoftIspAf, Info) << "searching from " << position_;
 
