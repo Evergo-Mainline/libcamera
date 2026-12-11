@@ -49,7 +49,12 @@ algorithms:
       # The value is a scalar: ValueNode::get<Pwl>() accepts a bare number and
       # turns it into a single point piecewise-linear curve.  A nested list is
       # rejected and makes the whole Agc algorithm fail to initialise.
-      relativeLuminanceTarget: 0.16
+      #
+      # The upstream default of 0.16 clipped 5.4 % of the pixels above 95 %
+      # of the range on a normally lit indoor scene, which reads as an
+      # overexposed photo.  0.12 brings the clipped share down to 0.26 %
+      # while the median only moves from 120 to 116 out of 255.
+      relativeLuminanceTarget: 0.12
   # Contrast detection autofocus on the DW9768 VCM.  The sharpness metric is
   # computed from the green pixels of the Bayer frame by SwStatsCpu, so it is
   # available in every frame without a separate pass.
