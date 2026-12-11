@@ -26,11 +26,14 @@ constexpr int32_t kMaxPosition = 1023;
 constexpr int32_t kStartPosition = 512;
 
 /*
- * Step of each sweep round.  The first round covers the whole range, every
- * later one only the neighbourhood of the best position found so far, so the
- * total is a global search followed by two refinements.
+ * Step of each sweep round.  The first round covers the whole range, the
+ * second only the neighbourhood of the best position found so far.  Two
+ * rounds are enough: the second one lands within 16 DAC counts of the peak,
+ * which is far narrower than the peak itself, while a third round would cost
+ * nine more measurements - a third of the search time - to sharpen a position
+ * that is already indistinguishable.
  */
-constexpr int32_t kRoundSteps[] = { 128, 32, 8 };
+constexpr int32_t kRoundSteps[] = { 128, 32 };
 
 } /* namespace */
 
@@ -253,7 +256,7 @@ bool Af::agcSteady(const IPAFrameContext &frameContext)
 	const double gain = frameContext.sensor.gain;
 
 	const bool same = lastExposure_ != 0 && exposure == lastExposure_ &&
-			  std::abs(gain - lastGain_) <= lastGain_ * 0.03;
+			  std::abs(gain - lastGain_) <= lastGain_ * 0.08;
 
 	lastExposure_ = exposure;
 	lastGain_ = gain;
@@ -309,6 +312,8 @@ void Af::startRound()
 		plan_[planCount_++] = high;
 
 	planIndex_ = 0;
+	roundStartBest_ = bestMetric_;
+	roundCenter_ = bestPosition_;
 	moveTo(plan_[planIndex_]);
 }
 
@@ -345,7 +350,20 @@ void Af::evaluate(double value)
 
 	round_++;
 
-	if (round_ < std::size(kRoundSteps) && measurements_ < maxMeasurements_) {
+	/*
+	 * Stop as soon as a refinement round leaves the peak where the round was
+	 * centred: the position is then known to within one step of that round,
+	 * which is well inside the width of the peak, and another round would
+	 * only spend frames confirming it.  A well behaved scene converges in
+	 * two rounds instead of three.  The first round always continues, it is
+	 * the coarse one that has no centre to compare against.
+	 */
+	const bool continueSearch =
+		round_ < std::size(kRoundSteps) &&
+		measurements_ < maxMeasurements_ &&
+		(round_ == 1 || bestPosition_ != roundCenter_);
+
+	if (continueSearch) {
 		startRound();
 		return;
 	}

@@ -93,6 +93,8 @@ private:
 
 	unsigned int round_ = 0;
 	unsigned int measurements_ = 0;
+	double roundStartBest_ = 0.0;
+	int32_t roundCenter_ = 0;
 
 	static constexpr unsigned int kMaxPlan = 16;
 	int32_t plan_[kMaxPlan] = {};

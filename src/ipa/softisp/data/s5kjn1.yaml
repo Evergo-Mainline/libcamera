@@ -52,9 +52,10 @@ algorithms:
       #
       # The upstream default of 0.16 clipped 5.4 % of the pixels above 95 %
       # of the range on a normally lit indoor scene, which reads as an
-      # overexposed photo.  0.12 brings the clipped share down to 0.26 %
-      # while the median only moves from 120 to 116 out of 255.
-      relativeLuminanceTarget: 0.12
+      # overexposed photo.  0.12 brought the clipped share down to 0.26 % but
+      # came out a touch dark, so 0.135 is the compromise: still far less
+      # clipping than the default, a little more light than 0.12.
+      relativeLuminanceTarget: 0.135
   # Contrast detection autofocus on the DW9768 VCM.  The sharpness metric is
   # computed from the green pixels of the Bayer frame by SwStatsCpu, so it is
   # available in every frame without a separate pass.
@@ -69,7 +70,7 @@ algorithms:
       # trusted.  Right after the stream starts the AGC walks the gain down
       # from its initial value, and a changing gain changes the amount of
       # noise, which the sharpness metric cannot tell apart from real detail.
-      agcSettleFrames: 6
+      agcSettleFrames: 4
       # Frames between two sharpness checks once focus has converged.
       monitorFrames: 30
       # Safety bound on the whole search, three rounds of 9 points should need
