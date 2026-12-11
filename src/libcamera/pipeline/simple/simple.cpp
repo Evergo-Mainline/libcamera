@@ -1662,6 +1662,14 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
 	captureFormat.fourcc = videoFormat;
 	captureFormat.size = pipeConfig->captureSize;
 
+	/*
+	 * The plane count decides how many bytesperline entries reach the
+	 * driver, so it has to be set before the stride below.  Left at zero
+	 * the stride was never transmitted, the driver reported its own
+	 * unpadded one, and the software ISP could not import the buffer.
+	 */
+	captureFormat.planesCount = 1;
+
 	uint32_t requested_bpl = 0;
 	if (data->swIsp_)
 		requested_bpl = data->swIsp_->preferredInputStride(videoFormat.toPixelFormat(), pipeConfig->captureSize);
