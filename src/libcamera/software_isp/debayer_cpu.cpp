@@ -1237,9 +1237,15 @@ void DebayerCpu::rotateInto(uint8_t *dst, const uint8_t *src)
         const unsigned int height = window_.height; /* output width */
 
         /*
-         * Rot270: dst(x, y) = src(y, height - 1 - x).  Walk the destination
-         * in small tiles so both the strided source reads and the strided
-         * destination writes stay inside cache lines.
+         * Rot270 as the EGL shaders produce it: in image-buffer coordinates
+         * that is a 90 degree counter-clockwise rotation,
+         *
+         *     dst(x, y) = src(width - 1 - y, x)
+         *
+         * (the vertex shader works in NDC space, where (x, y) -> (y, -x)
+         * with y pointing up ends up as this same rotation of the rows).
+         * Walk the destination in small tiles so both the strided source
+         * reads and the strided destination writes stay inside cache lines.
          */
         constexpr unsigned int kTile = 16;
 
@@ -1248,10 +1254,20 @@ void DebayerCpu::rotateInto(uint8_t *dst, const uint8_t *src)
                 for (unsigned int y0 = 0; y0 < width; y0 += kTile) {
                         unsigned int yEnd = std::min(y0 + kTile, width);
                         for (unsigned int x = x0; x < xEnd; x++) {
-                                const uint8_t *s = src + (height - 1 - x) * srcStride;
+                                const uint8_t *s = src + x * srcStride;
                                 uint8_t *d = dst + x * bpp;
-                                for (unsigned int y = y0; y < yEnd; y++)
-                                        memcpy(d + y * dstStride, s + y * bpp, bpp);
+                                if (bpp == 4) {
+                                        uint32_t *d32 = reinterpret_cast<uint32_t *>(d);
+                                        const uint32_t *s32 = reinterpret_cast<const uint32_t *>(s);
+                                        unsigned int dstride32 = dstStride / 4;
+                                        unsigned int w = width;
+                                        for (unsigned int y = y0; y < yEnd; y++)
+                                                d32[y * dstride32] = s32[w - 1 - y];
+                                } else {
+                                        for (unsigned int y = y0; y < yEnd; y++)
+                                                memcpy(d + y * dstStride,
+                                                       s + (width - 1 - y) * bpp, bpp);
+                                }
                         }
                 }
         }
