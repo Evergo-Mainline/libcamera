@@ -673,6 +673,9 @@ int DebayerCpu::configure(const StreamConfiguration &inputCfg,
 	if (ret != 0)
 		return -EINVAL;
 
+	outputPixelFormat_ = outputCfg.pixelFormat;
+	outputSize_ = outputCfg.size;
+
 	ccmEnabled_ = ccmEnabled;
 
 	/*
@@ -689,6 +692,21 @@ int DebayerCpu::configure(const StreamConfiguration &inputCfg,
 		    ~(inputConfig_.patternSize.height - 1);
 	window_.width = outputCfg.size.width;
 	window_.height = outputCfg.size.height;
+
+    if (rotated()) {
+            /*
+             * The output is the window rotated by 90 degrees, so the
+             * landscape window is the transposed output size, centred in
+             * the captured frame.  Keeping the debayer unscaled means the
+             * rotation below is a straight copy, no resampling.
+             */
+            window_.width = outputCfg.size.height;
+            window_.height = outputCfg.size.width;
+            window_.x = ((inputCfg.size.width - window_.width) / 2) &
+                        ~(inputConfig_.patternSize.width - 1);
+            window_.y = ((inputCfg.size.height - window_.height) / 2) &
+                        ~(inputConfig_.patternSize.height - 1);
+    }
 
 	/*
 	 * Set the stats window to the whole processed window. Its coordinates are
@@ -1072,20 +1090,46 @@ void DebayerCpu::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
 
 	stats_->startFrame(frame);
 
-	workPendingMutex_.lock();
-	workPending_ = (1 << threads_.size()) - 1;
-	workPendingMutex_.unlock();
+        /*
+         * With a rotating transform the debayer still produces landscape
+         * lines, so decode into a scratch frame and rotate it into the
+         * (portrait) output buffer afterwards.
+         */
+        uint8_t *debayerDst = out.planes()[0].data();
+        unsigned int savedStride = outputConfig_.stride;
 
-	for (auto &thread : threads_)
-		thread->invokeMethod(&DebayerCpuThread::process,
-				     ConnectionTypeQueued, frame,
-				     in.planes()[0].data(), out.planes()[0].data());
+        if (rotated()) {
+                const PixelFormatInfo &info = PixelFormatInfo::info(outputPixelFormat_);
+                unsigned int bpp = info.bitsPerPixel / 8;
 
-	{
-		MutexLocker locker(workPendingMutex_);
-		workPendingCv_.wait(locker, [&]() LIBCAMERA_TSA_REQUIRES(workPendingMutex_) {
-			return workPending_ == 0;
-		});
+                rotateStride_ = (window_.width * bpp + 7) & ~7U;
+                unsigned int needed = rotateStride_ * window_.height;
+                if (rotateScratch_.size() < needed)
+                        rotateScratch_.resize(needed);
+
+                debayerDst = rotateScratch_.data();
+                outputConfig_.stride = rotateStride_;
+        }
+
+        workPendingMutex_.lock();
+        workPending_ = (1 << threads_.size()) - 1;
+        workPendingMutex_.unlock();
+
+        for (auto &thread : threads_)
+                thread->invokeMethod(&DebayerCpuThread::process,
+                                     ConnectionTypeQueued, frame,
+                                     in.planes()[0].data(), debayerDst);
+
+        {
+                MutexLocker locker(workPendingMutex_);
+                workPendingCv_.wait(locker, [&]() LIBCAMERA_TSA_REQUIRES(workPendingMutex_) {
+                        return workPending_ == 0;
+                });
+        }
+
+        if (rotated()) {
+                outputConfig_.stride = savedStride;
+                rotateInto(out.planes()[0].data(), rotateScratch_.data());
 	}
 
 	metadata.planes()[0].bytesused = out.planes()[0].size();
@@ -1145,10 +1189,72 @@ SizeRange DebayerCpu::sizes(PixelFormat inputFormat, const Size &inputSize)
 		return {};
 	}
 
-	return SizeRange(Size(patternSize.width, patternSize.height),
-			 Size((inputSize.width - 2 * patternSize.width) & ~(patternSize.width - 1),
-			      (inputSize.height - 2 * borderHeight) & ~(patternSize.height - 1)),
-			 patternSize.width, patternSize.height);
+	SizeRange range(Size(patternSize.width, patternSize.height),
+			Size((inputSize.width - 2 * patternSize.width) & ~(patternSize.width - 1),
+			     (inputSize.height - 2 * borderHeight) & ~(patternSize.height - 1)),
+			patternSize.width, patternSize.height);
+
+	/*
+	 * A rotating transform swaps the output extents, report the rotated
+	 * range so that the pipeline sizes the output stream accordingly.
+	 */
+	if (rotated())
+		return SizeRange(range.min.transpose(), range.max.transpose(),
+				 patternSize.height, patternSize.width);
+
+	return range;
+}
+
+Transform DebayerCpu::setTransform(Transform transform)
+{
+        /*
+         * rotateInto() implements the same single rotation as the EGL
+         * vertex shaders, (x, y) -> (y, -x), which rotateInto() applies as
+         * Rot270.  Anything else would come out wrong, so refuse it rather
+         * than pretend to apply it.
+         */
+        if (transform != Transform::Identity && transform != Transform::Rot270) {
+                LOG(Debayer, Warning)
+                        << "Unsupported CPU debayer transform "
+                        << transformToString(transform) << ", ignoring";
+                transform = Transform::Identity;
+        }
+
+        LOG(Debayer, Debug) << "CPU debayer transform set to "
+                            << transformToString(transform);
+        transform_ = transform;
+
+        return transform_;
+}
+
+void DebayerCpu::rotateInto(uint8_t *dst, const uint8_t *src)
+{
+        const PixelFormatInfo &info = PixelFormatInfo::info(outputPixelFormat_);
+        const unsigned int bpp = info.bitsPerPixel / 8;
+        const unsigned int dstStride = outputConfig_.stride;
+        const unsigned int srcStride = rotateStride_;
+        const unsigned int width = window_.width;   /* output height */
+        const unsigned int height = window_.height; /* output width */
+
+        /*
+         * Rot270: dst(x, y) = src(y, height - 1 - x).  Walk the destination
+         * in small tiles so both the strided source reads and the strided
+         * destination writes stay inside cache lines.
+         */
+        constexpr unsigned int kTile = 16;
+
+        for (unsigned int x0 = 0; x0 < height; x0 += kTile) {
+                unsigned int xEnd = std::min(x0 + kTile, height);
+                for (unsigned int y0 = 0; y0 < width; y0 += kTile) {
+                        unsigned int yEnd = std::min(y0 + kTile, width);
+                        for (unsigned int x = x0; x < xEnd; x++) {
+                                const uint8_t *s = src + (height - 1 - x) * srcStride;
+                                uint8_t *d = dst + x * bpp;
+                                for (unsigned int y = y0; y < yEnd; y++)
+                                        memcpy(d + y * dstStride, s + y * bpp, bpp);
+                        }
+                }
+        }
 }
 
 } /* namespace libcamera */

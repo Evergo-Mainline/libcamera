@@ -47,6 +47,7 @@ public:
 	int start() override;
 	void stop() override;
 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
+        Transform setTransform(Transform transform) override;
 	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
 
 private:
@@ -156,6 +157,12 @@ private:
 	Rectangle window_;
 	std::unique_ptr<SwStatsCpu> stats_;
 	unsigned int xShift_; /* Offset of 0/1 applied to window_.x */
+
+        bool rotated() const { return transform_ != Transform::Identity; }
+        void rotateInto(uint8_t *dst, const uint8_t *src);
+        Transform transform_ = Transform::Identity;
+        std::vector<uint8_t> rotateScratch_;
+        unsigned int rotateStride_ = 0;
 
 	static constexpr unsigned int kMinThreads = 1;
 	static constexpr unsigned int kMaxThreads = 8;
