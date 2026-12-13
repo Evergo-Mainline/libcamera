@@ -695,17 +695,16 @@ int DebayerCpu::configure(const StreamConfiguration &inputCfg,
 
     if (rotated()) {
             /*
-             * The output is the window rotated by 90 degrees, so the
-             * landscape window is the transposed output size, centred in
-             * the captured frame.  Keeping the debayer unscaled means the
-             * rotation below is a straight copy, no resampling.
+             * The output is the whole captured frame rotated by 90
+             * degrees and scaled, exactly like the EGL shader path.
+             * Cropping to the transposed output size would change the
+             * field of view (the preview came out zoomed in on device).
              */
-            window_.width = outputCfg.size.height;
-            window_.height = outputCfg.size.width;
-            window_.x = ((inputCfg.size.width - window_.width) / 2) &
-                        ~(inputConfig_.patternSize.width - 1);
-            window_.y = ((inputCfg.size.height - window_.height) / 2) &
-                        ~(inputConfig_.patternSize.height - 1);
+            window_.x = 0;
+            window_.y = 0;
+            window_.width = (inputCfg.size.width - 2 * inputConfig_.patternSize.width) &
+                            ~(inputConfig_.patternSize.width - 1);
+            window_.height = inputCfg.size.height;
     }
 
 	/*
@@ -1247,28 +1246,34 @@ void DebayerCpu::rotateInto(uint8_t *dst, const uint8_t *src)
          * Walk the destination in small tiles so both the strided source
          * reads and the strided destination writes stay inside cache lines.
          */
-        constexpr unsigned int kTile = 16;
+        /*
+         * Scale to the configured output size exactly like the shader's
+         * proj_matrix, so the field of view always covers the full frame.
+         * Nearest-neighbour sampling: every output row/column keeps one
+         * precomputed source coordinate.
+         */
+        const unsigned int dstWidth = outputSize_.width;
+        const unsigned int dstHeight = outputSize_.height;
 
-        for (unsigned int x0 = 0; x0 < height; x0 += kTile) {
-                unsigned int xEnd = std::min(x0 + kTile, height);
-                for (unsigned int y0 = 0; y0 < width; y0 += kTile) {
-                        unsigned int yEnd = std::min(y0 + kTile, width);
-                        for (unsigned int x = x0; x < xEnd; x++) {
-                                const uint8_t *s = src + x * srcStride;
-                                uint8_t *d = dst + x * bpp;
-                                if (bpp == 4) {
-                                        uint32_t *d32 = reinterpret_cast<uint32_t *>(d);
-                                        const uint32_t *s32 = reinterpret_cast<const uint32_t *>(s);
-                                        unsigned int dstride32 = dstStride / 4;
-                                        unsigned int w = width;
-                                        for (unsigned int y = y0; y < yEnd; y++)
-                                                d32[y * dstride32] = s32[w - 1 - y];
-                                } else {
-                                        for (unsigned int y = y0; y < yEnd; y++)
-                                                memcpy(d + y * dstStride,
-                                                       s + (width - 1 - y) * bpp, bpp);
-                                }
-                        }
+        std::vector<unsigned int> colOf(dstHeight);
+        std::vector<unsigned int> rowOf(dstWidth);
+        for (unsigned int y = 0; y < dstHeight; y++)
+                colOf[y] = (width - 1) - (y * width) / dstHeight;
+        for (unsigned int x = 0; x < dstWidth; x++)
+                rowOf[x] = (x * height) / dstWidth;
+
+        for (unsigned int x = 0; x < dstWidth; x++) {
+                const uint8_t *s = src + rowOf[x] * srcStride;
+                uint8_t *d = dst + x * bpp;
+                if (bpp == 4) {
+                        uint32_t *d32 = reinterpret_cast<uint32_t *>(d);
+                        const uint32_t *s32 = reinterpret_cast<const uint32_t *>(s);
+                        unsigned int dstride32 = dstStride / 4;
+                        for (unsigned int y = 0; y < dstHeight; y++)
+                                d32[y * dstride32] = s32[colOf[y]];
+                } else {
+                        for (unsigned int y = 0; y < dstHeight; y++)
+                                memcpy(d + y * dstStride, s + colOf[y] * bpp, bpp);
                 }
         }
 }
