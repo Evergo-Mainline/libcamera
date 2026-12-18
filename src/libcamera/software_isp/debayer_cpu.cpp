@@ -49,6 +49,7 @@ private:
 	void setupInputMemcpy(const uint8_t *linePointers[]);
 	void shiftLinePointers(const uint8_t *linePointers[], const uint8_t *src);
 	void memcpyNextLine(const uint8_t *linePointers[]);
+	void copyLineToBuffer(uint8_t *dst, const uint8_t *linePtr);
 	void process2(uint32_t frame, const uint8_t *src, uint8_t *dst);
 	void process4(uint32_t frame, const uint8_t *src, uint8_t *dst);
 
@@ -785,6 +786,41 @@ DebayerCpu::strideAndFrameSize(const PixelFormat &outputFormat, const Size &size
 	return std::make_tuple(info.stride(size.width, 0, 8), info.frameSize(size, 8));
 }
 
+void DebayerCpuThread::copyLineToBuffer(uint8_t *dst, const uint8_t *linePtr)
+{
+	/*
+	 * Copy one input line, including the bayer-pattern padding on both
+	 * sides, into a line buffer.  For the rotated full-frame window the
+	 * window starts at x = 0, so the left padding falls before the start
+	 * of the mapped input buffer.  Clamp the copy to the mapped range and
+	 * zero-fill whatever lies outside: the padding is only used by the
+	 * interpolation at the window border.
+	 */
+	const unsigned int bpp = debayer_->inputConfig_.bpp / 8;
+	const unsigned int lineBytes = debayer_->window_.width * bpp;
+	const size_t total = lineBufferLength_;
+	const size_t tailPadding = total - lineBufferPadding_ - lineBytes;
+
+	const uintptr_t bufStart = reinterpret_cast<uintptr_t>(debayer_->inputStart_);
+	const uintptr_t bufEnd = bufStart + debayer_->inputSize_;
+	const uintptr_t from = reinterpret_cast<uintptr_t>(linePtr) - lineBufferPadding_;
+	const uintptr_t to = reinterpret_cast<uintptr_t>(linePtr) + lineBytes + tailPadding;
+
+	const uintptr_t copyStart = std::max(from, bufStart);
+	const uintptr_t copyEnd = std::min(to, bufEnd);
+
+	size_t offset = 0;
+	size_t length = 0;
+	if (copyEnd > copyStart) {
+		offset = copyStart - from;
+		length = std::min<size_t>(copyEnd - copyStart, total - offset);
+	}
+
+	memset(dst, 0, total);
+	if (length)
+		memcpy(dst + offset, reinterpret_cast<const void *>(copyStart), length);
+}
+
 void DebayerCpuThread::setupInputMemcpy(const uint8_t *linePointers[])
 {
 	const unsigned int patternHeight = debayer_->inputConfig_.patternSize.height;
@@ -793,9 +829,7 @@ void DebayerCpuThread::setupInputMemcpy(const uint8_t *linePointers[])
 		return;
 
 	for (unsigned int i = 0; i < patternHeight; i++) {
-		memcpy(lineBuffers_[i].data(),
-		       linePointers[i + 1] - lineBufferPadding_,
-		       lineBufferLength_);
+		copyLineToBuffer(lineBuffers_[i].data(), linePointers[i + 1]);
 		linePointers[i + 1] = lineBuffers_[i].data() + lineBufferPadding_;
 	}
 
@@ -821,9 +855,8 @@ void DebayerCpuThread::memcpyNextLine(const uint8_t *linePointers[])
 	if (!enableInputMemcpy_)
 		return;
 
-	memcpy(lineBuffers_[lineBufferIndex_].data(),
-	       linePointers[patternHeight] - lineBufferPadding_,
-	       lineBufferLength_);
+	copyLineToBuffer(lineBuffers_[lineBufferIndex_].data(),
+			 linePointers[patternHeight]);
 	linePointers[patternHeight] = lineBuffers_[lineBufferIndex_].data() + lineBufferPadding_;
 
 	lineBufferIndex_ = (lineBufferIndex_ + 1) % (patternHeight + 1);
@@ -1086,6 +1119,9 @@ void DebayerCpu::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
 		metadata.status = FrameMetadata::FrameError;
 		return;
 	}
+
+	inputStart_ = in.planes()[0].data();
+	inputSize_ = in.planes()[0].size();
 
 	stats_->startFrame(frame);
 

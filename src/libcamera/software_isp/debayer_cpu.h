@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <stdint.h>
 #include <vector>
@@ -163,6 +164,10 @@ private:
         Transform transform_ = Transform::Identity;
         std::vector<uint8_t> rotateScratch_;
         unsigned int rotateStride_ = 0;
+
+        /* Bounds of the currently mapped input frame, see copyLineToBuffer. */
+        const uint8_t *inputStart_ = nullptr;
+        size_t inputSize_ = 0;
 
 	static constexpr unsigned int kMinThreads = 1;
 	static constexpr unsigned int kMaxThreads = 8;
