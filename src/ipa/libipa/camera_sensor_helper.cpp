@@ -787,6 +787,24 @@ public:
 };
 REGISTER_CAMERA_SENSOR_HELPER(CameraSensorHelperOv08x40, "ov08x40")
 
+class CameraSensorHelperOv16a1q : public CameraSensorHelper
+{
+public:
+        CameraSensorHelperOv16a1q()
+        {
+                /* From vendor: pedestal 64 at 10 bits. */
+                blackLevel_ = 4096;
+                /*
+                 * V4L2_CID_ANALOGUE_GAIN is in vendor gain units: 64 = 1x,
+                 * 1024 = 16x (the driver writes reg = val * 4, i.e.
+                 * val / 64 in the 0x40=1x register encoding).
+                 */
+                gain_ = AnalogueGainLinear{ 1, 0, 0, 64 };
+                exposureMargin_ = 8;
+        }
+};
+REGISTER_CAMERA_SENSOR_HELPER(CameraSensorHelperOv16a1q, "ov16a1q")
+
 class CameraSensorHelperMira220 : public CameraSensorHelper
 {
 public:
