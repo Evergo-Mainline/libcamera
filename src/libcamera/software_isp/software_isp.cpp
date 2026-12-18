@@ -381,6 +381,19 @@ int SoftwareIsp::queueBuffers(uint32_t frame, FrameBuffer *input,
 			return -EINVAL;
 	}
 
+        /*
+         * Drop buffers that arrive after stop() (e.g. V4L2 cancel
+         * callbacks emitted by video->streamOff(), which the simple
+         * pipeline handler calls after swIsp_->stop()).  Queueing a
+         * Debayer::process invoke message while the worker thread is
+         * stopped leaves it in the thread queue with pointers to buffers
+         * that are freed with the stream, and the next start() executes
+         * that stale message and crashes.  The caller cancels the
+         * corresponding requests in clearIncompleteRequests().
+         */
+        if (!ispWorkerThread_.isRunning())
+                return -EAGAIN;
+
 	queuedInputBuffers_.push_back(input);
 
 	for (const auto &[stream, buffer] : outputs) {
@@ -425,6 +438,13 @@ void SoftwareIsp::stop()
 
 	ispWorkerThread_.exit();
 	ispWorkerThread_.wait();
+
+        /*
+         * Discard any invoke messages still queued for the Debayer object
+         * (they may reference frame buffers that are about to be freed with
+         * the stream); nothing may survive across stop()/start().
+         */
+        ispWorkerThread_.removeMessages(debayer_.get());
 
 	Thread::current()->dispatchMessages(Message::Type::InvokeMessage, this);
 
