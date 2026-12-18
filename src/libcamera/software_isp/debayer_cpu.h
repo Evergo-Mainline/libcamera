@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <stdint.h>
@@ -160,9 +161,10 @@ private:
 	unsigned int xShift_; /* Offset of 0/1 applied to window_.x */
 
         bool rotated() const { return transform_ != Transform::Identity; }
-        void rotateInto(uint8_t *dst, const uint8_t *src);
         Transform transform_ = Transform::Identity;
         std::vector<uint8_t> rotateScratch_;
+        std::vector<unsigned int> rotateColOf_;
+        std::vector<unsigned int> rotateRowOf_;
         unsigned int rotateStride_ = 0;
 
         /* Bounds of the currently mapped input frame, see copyLineToBuffer. */
@@ -176,6 +178,7 @@ private:
 	unsigned int workPending_ LIBCAMERA_TSA_GUARDED_BY(workPendingMutex_);
 	Mutex workPendingMutex_;
 	ConditionVariable workPendingCv_;
+	std::atomic<unsigned int> nextLineChunk_{ 0 };
 	std::vector<std::unique_ptr<DebayerCpuThread>> threads_;
 };
 

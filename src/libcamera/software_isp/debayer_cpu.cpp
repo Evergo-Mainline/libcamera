@@ -42,28 +42,33 @@ public:
 	DebayerCpuThread(DebayerCpu *debayer, unsigned int threadIndex,
 			 bool enableInputMemcpy);
 
-	void configure(unsigned int yStart, unsigned int yEnd);
+	void configure();
 	void process(uint32_t frame, const uint8_t *src, uint8_t *dst);
 
 private:
+	friend class DebayerCpu;
+
 	void setupInputMemcpy(const uint8_t *linePointers[]);
 	void shiftLinePointers(const uint8_t *linePointers[], const uint8_t *src);
 	void memcpyNextLine(const uint8_t *linePointers[]);
 	void copyLineToBuffer(uint8_t *dst, const uint8_t *linePtr);
-	void process2(uint32_t frame, const uint8_t *src, uint8_t *dst);
-	void process4(uint32_t frame, const uint8_t *src, uint8_t *dst);
+	void process2(uint32_t frame, const uint8_t *src, uint8_t *dst,
+		      unsigned int yStart, unsigned int yEnd);
+	void process4(uint32_t frame, const uint8_t *src, uint8_t *dst,
+		      unsigned int yStart, unsigned int yEnd);
+     void rotateRows(unsigned int yStart, unsigned int yEnd, uint8_t *dst,
+                     const uint8_t *src);
 
 	/* Max. supported Bayer pattern height is 4, debayering this requires 5 lines */
 	static constexpr unsigned int kMaxLineBuffers = 5;
 
 	DebayerCpu *debayer_;
 	unsigned int threadIndex_;
-	unsigned int yStart_;
-	unsigned int yEnd_;
 	unsigned int lineBufferLength_;
 	unsigned int lineBufferPadding_;
 	unsigned int lineBufferIndex_;
 	std::vector<uint8_t> lineBuffers_[kMaxLineBuffers];
+     std::vector<uint8_t> rotateRowBuf_;
 	bool enableInputMemcpy_;
 };
 
@@ -706,6 +711,26 @@ int DebayerCpu::configure(const StreamConfiguration &inputCfg,
             window_.width = (inputCfg.size.width - 2 * inputConfig_.patternSize.width) &
                             ~(inputConfig_.patternSize.width - 1);
             window_.height = inputCfg.size.height;
+
+            /*
+             * Precompute the nearest-neighbour source coordinates used by
+             * rotateRows().  Rot270 in image-buffer coordinates:
+             *
+             *     dst(x, y) = src(window.width - 1 - y, x)
+             *
+             * scaled to the configured output size exactly like the EGL
+             * shader's proj_matrix, so the field of view always covers the
+             * full frame.
+             */
+            const unsigned int dstWidth = outputSize_.width;
+            const unsigned int dstHeight = outputSize_.height;
+
+            rotateColOf_.resize(dstHeight);
+            rotateRowOf_.resize(dstWidth);
+            for (unsigned int y = 0; y < dstHeight; y++)
+                    rotateColOf_[y] = (window_.width - 1) - (y * window_.width) / dstHeight;
+            for (unsigned int x = 0; x < dstWidth; x++)
+                    rotateRowOf_[x] = (x * window_.height) / dstWidth;
     }
 
 	/*
@@ -715,33 +740,18 @@ int DebayerCpu::configure(const StreamConfiguration &inputCfg,
 	 */
  stats_->setWindow(window_);
 
-	unsigned int yStart = 0;
-	unsigned int linesPerThread = (window_.height / threads_.size()) &
-				      ~(inputConfig_.patternSize.height - 1);
-	unsigned int i;
-
-	for (i = 0; i < (threads_.size() - 1); i++) {
-		threads_[i]->configure(yStart, yStart + linesPerThread);
-		yStart += linesPerThread;
-	}
-	threads_[i]->configure(yStart, window_.height);
+	for (unsigned int i = 0; i < threads_.size(); i++)
+		threads_[i]->configure();
 
 	return 0;
 }
 
 /**
- * \brief Configure thread to process a specific part of the image
- * \param[in] yStart y coordinate of first line to process
- * \param[in] yEnd y coordinate of the line at which to stop processing
- *
- * Configure the thread to process lines from yStart to yEnd - 1.
+ * \brief Configure the thread's line buffers
  */
-void DebayerCpuThread::configure(unsigned int yStart, unsigned int yEnd)
+void DebayerCpuThread::configure()
 {
 	Debayer::DebayerInputConfig &inputConfig = debayer_->inputConfig_;
-
-	yStart_ = yStart;
-	yEnd_ = yEnd;
 
 	/* pad with patternSize.Width on both left and right side */
 	lineBufferPadding_ = inputConfig.patternSize.width * inputConfig.bpp / 8;
@@ -871,17 +881,35 @@ void DebayerCpuThread::memcpyNextLine(const uint8_t *linePointers[])
 void DebayerCpuThread::process(uint32_t frame, const uint8_t *src, uint8_t *dst)
 {
 	Rectangle &window = debayer_->window_;
+	const unsigned int inputStride = debayer_->inputConfig_.stride;
+	const unsigned int outputStride = debayer_->outputConfig_.stride;
+	const unsigned int xOffset = window.x * debayer_->inputConfig_.bpp / 8;
 
-	/* Adjust src to top left corner of the window */
-	src += (window.y + yStart_) * debayer_->inputConfig_.stride +
-	       window.x * debayer_->inputConfig_.bpp / 8;
-	/* Adjust dst for yStart_ */
-	dst += yStart_ * debayer_->outputConfig_.stride;
+	/*
+	 * Grab fixed-size line chunks from a shared counter instead of
+	 * processing a static band: the debayer threads end up on cores of
+	 * very different speed (2 Cortex-A76 + 6 Cortex-A55 here), and a
+	 * static split makes the frame wait for the slowest little core.
+	 * The chunk size must be a multiple of the bayer pattern height (4).
+	 */
+	constexpr unsigned int kChunk = 64;
 
-	if (debayer_->inputConfig_.patternSize.height == 2)
-		process2(frame, src, dst);
-	else
-		process4(frame, src, dst);
+	for (;;) {
+		const unsigned int yStart =
+			debayer_->nextLineChunk_.fetch_add(1, std::memory_order_relaxed) * kChunk;
+		if (yStart >= window.height)
+			break;
+
+		const unsigned int yEnd = std::min(yStart + kChunk, window.height);
+		const uint8_t *chunkSrc =
+			(src + (window.y + yStart) * inputStride) + xOffset;
+		uint8_t *chunkDst = dst + yStart * outputStride;
+
+		if (debayer_->inputConfig_.patternSize.height == 2)
+			process2(frame, chunkSrc, chunkDst, yStart, yEnd);
+		else
+			process4(frame, chunkSrc, chunkDst, yStart, yEnd);
+	}
 
 	debayer_->workPendingMutex_.lock();
 	debayer_->workPending_ &= ~(1 << threadIndex_);
@@ -889,17 +917,17 @@ void DebayerCpuThread::process(uint32_t frame, const uint8_t *src, uint8_t *dst)
 	debayer_->workPendingCv_.notify_one();
 }
 
-void DebayerCpuThread::process2(uint32_t frame, const uint8_t *src, uint8_t *dst)
+void DebayerCpuThread::process2(uint32_t frame, const uint8_t *src, uint8_t *dst,
+				unsigned int yStart, unsigned int yEnd)
 {
 	unsigned int outputStride = debayer_->outputConfig_.stride;
 	unsigned int inputStride = debayer_->inputConfig_.stride;
 	Rectangle &window = debayer_->window_;
-	unsigned int yEnd = yEnd_;
 	/* Holds [0] previous- [1] current- [2] next-line */
 	const uint8_t *linePointers[3];
 
 	/* [x] becomes [x - 1] after initial shiftLinePointers() call */
-	if (window.y + yStart_) {
+	if (window.y + yStart) {
 		linePointers[1] = src - inputStride; /* previous-line */
 		linePointers[2] = src;
 	} else {
@@ -908,7 +936,8 @@ void DebayerCpuThread::process2(uint32_t frame, const uint8_t *src, uint8_t *dst
 		linePointers[2] = src;
 	}
 
-	if (window.y == 0 && yEnd_ == window.height) {
+	const bool lastChunk = window.y == 0 && yEnd == window.height;
+	if (lastChunk) {
 		/*
 		 * Last 2 lines also need special handling.
 		 * (And configure() ensures that yEnd >= 2.)
@@ -923,7 +952,7 @@ void DebayerCpuThread::process2(uint32_t frame, const uint8_t *src, uint8_t *dst
 	 * is the stats window inside/relative to the debayer window. IOW for
 	 * single thread rendering y goes from 0 to window.height.
 	 */
-	for (unsigned int y = yStart_; y < yEnd; y += 2) {
+	for (unsigned int y = yStart; y < yEnd; y += 2) {
 		shiftLinePointers(linePointers, src);
 		memcpyNextLine(linePointers);
 		debayer_->stats_->processLine0(frame, y, linePointers, threadIndex_);
@@ -938,7 +967,7 @@ void DebayerCpuThread::process2(uint32_t frame, const uint8_t *src, uint8_t *dst
 		dst += outputStride;
 	}
 
-	if (window.y == 0 && yEnd_ == window.height) {
+	if (lastChunk) {
 		shiftLinePointers(linePointers, src);
 		memcpyNextLine(linePointers);
 		debayer_->stats_->processLine0(frame, yEnd, linePointers, threadIndex_);
@@ -955,7 +984,8 @@ void DebayerCpuThread::process2(uint32_t frame, const uint8_t *src, uint8_t *dst
 	}
 }
 
-void DebayerCpuThread::process4(uint32_t frame, const uint8_t *src, uint8_t *dst)
+void DebayerCpuThread::process4(uint32_t frame, const uint8_t *src, uint8_t *dst,
+				unsigned int yStart, unsigned int yEnd)
 {
 	unsigned int outputStride = debayer_->outputConfig_.stride;
 	unsigned int inputStride = debayer_->inputConfig_.stride;
@@ -979,7 +1009,7 @@ void DebayerCpuThread::process4(uint32_t frame, const uint8_t *src, uint8_t *dst
 	 * is the stats window inside/relative to the debayer window. IOW for
 	 * single thread rendering y goes from 0 to window.height.
 	 */
-	for (unsigned int y = yStart_; y < yEnd_; y += 4) {
+	for (unsigned int y = yStart; y < yEnd; y += 4) {
 		shiftLinePointers(linePointers, src);
 		memcpyNextLine(linePointers);
 		debayer_->stats_->processLine0(frame, y, linePointers, threadIndex_);
@@ -1149,6 +1179,7 @@ void DebayerCpu::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
         workPendingMutex_.lock();
         workPending_ = (1 << threads_.size()) - 1;
         workPendingMutex_.unlock();
+        nextLineChunk_.store(0, std::memory_order_relaxed);
 
         for (auto &thread : threads_)
                 thread->invokeMethod(&DebayerCpuThread::process,
@@ -1164,8 +1195,45 @@ void DebayerCpu::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
 
         if (rotated()) {
                 outputConfig_.stride = savedStride;
-                rotateInto(out.planes()[0].data(), rotateScratch_.data());
-	}
+
+                /*
+                 * Spread the destination rows over the debayer threads; a
+                 * single thread takes tens of milliseconds on a full-res
+                 * frame while the whole rotation is memory bound.
+                 */
+                const unsigned int nThreads = threads_.size();
+                const unsigned int dstHeight = outputSize_.height;
+                const unsigned int band = (dstHeight + nThreads - 1) / nThreads;
+                unsigned int mask = 0;
+
+                for (unsigned int i = 0; i < nThreads; i++) {
+                        unsigned int yStart = std::min(i * band, dstHeight);
+                        unsigned int yEnd = std::min(yStart + band, dstHeight);
+                        if (yStart < yEnd)
+                                mask |= 1 << i;
+                }
+
+                workPendingMutex_.lock();
+                workPending_ = mask;
+                workPendingMutex_.unlock();
+
+                for (unsigned int i = 0; i < nThreads; i++) {
+                        unsigned int yStart = std::min(i * band, dstHeight);
+                        unsigned int yEnd = std::min(yStart + band, dstHeight);
+                        if (yStart < yEnd)
+                                threads_[i]->invokeMethod(&DebayerCpuThread::rotateRows,
+                                                          ConnectionTypeQueued, yStart, yEnd,
+                                                          out.planes()[0].data(),
+                                                          rotateScratch_.data());
+                }
+
+                {
+                        MutexLocker locker(workPendingMutex_);
+                        workPendingCv_.wait(locker, [&]() LIBCAMERA_TSA_REQUIRES(workPendingMutex_) {
+                                return workPending_ == 0;
+                        });
+                }
+        }
 
 	metadata.planes()[0].bytesused = out.planes()[0].size();
 
@@ -1243,8 +1311,8 @@ SizeRange DebayerCpu::sizes(PixelFormat inputFormat, const Size &inputSize)
 Transform DebayerCpu::setTransform(Transform transform)
 {
         /*
-         * rotateInto() implements the same single rotation as the EGL
-         * vertex shaders, (x, y) -> (y, -x), which rotateInto() applies as
+         * rotateRows() implements the same single rotation as the EGL
+         * vertex shaders, (x, y) -> (y, -x), which rotateRows() applies as
          * Rot270.  Anything else would come out wrong, so refuse it rather
          * than pretend to apply it.
          */
@@ -1262,56 +1330,57 @@ Transform DebayerCpu::setTransform(Transform transform)
         return transform_;
 }
 
-void DebayerCpu::rotateInto(uint8_t *dst, const uint8_t *src)
+void DebayerCpuThread::rotateRows(unsigned int yStart, unsigned int yEnd,
+                                  uint8_t *dst, const uint8_t *src)
 {
-        const PixelFormatInfo &info = PixelFormatInfo::info(outputPixelFormat_);
+        const PixelFormatInfo &info = PixelFormatInfo::info(debayer_->outputPixelFormat_);
         const unsigned int bpp = info.bitsPerPixel / 8;
-        const unsigned int dstStride = outputConfig_.stride;
-        const unsigned int srcStride = rotateStride_;
-        const unsigned int width = window_.width;   /* output height */
-        const unsigned int height = window_.height; /* output width */
+        const unsigned int dstStride = debayer_->outputConfig_.stride;
+        const unsigned int srcStride = debayer_->rotateStride_;
+        const unsigned int dstWidth = debayer_->outputSize_.width;
+        const unsigned int rowBytes = dstWidth * bpp;
+        const std::vector<unsigned int> &colOf = debayer_->rotateColOf_;
+        const std::vector<unsigned int> &rowOf = debayer_->rotateRowOf_;
 
         /*
-         * Rot270 as the EGL shaders produce it: in image-buffer coordinates
-         * that is a 90 degree counter-clockwise rotation,
-         *
-         *     dst(x, y) = src(width - 1 - y, x)
-         *
-         * (the vertex shader works in NDC space, where (x, y) -> (y, -x)
-         * with y pointing up ends up as this same rotation of the rows).
-         * Walk the destination in small tiles so both the strided source
-         * reads and the strided destination writes stay inside cache lines.
+         * Build one destination row at a time in cached memory and copy it
+         * to the uncached frame buffer with a single linear memcpy.  Frame
+         * buffer memory is mapped uncached on this SoC and scattered 4-byte
+         * stores to it are extremely slow; sequential per-row copies from
+         * several threads restore most of the write throughput.
          */
-        /*
-         * Scale to the configured output size exactly like the shader's
-         * proj_matrix, so the field of view always covers the full frame.
-         * Nearest-neighbour sampling: every output row/column keeps one
-         * precomputed source coordinate.
-         */
-        const unsigned int dstWidth = outputSize_.width;
-        const unsigned int dstHeight = outputSize_.height;
+        if (rotateRowBuf_.size() < rowBytes)
+                rotateRowBuf_.resize(rowBytes);
+        uint8_t *row = rotateRowBuf_.data();
 
-        std::vector<unsigned int> colOf(dstHeight);
-        std::vector<unsigned int> rowOf(dstWidth);
-        for (unsigned int y = 0; y < dstHeight; y++)
-                colOf[y] = (width - 1) - (y * width) / dstHeight;
-        for (unsigned int x = 0; x < dstWidth; x++)
-                rowOf[x] = (x * height) / dstWidth;
+        if (bpp == 4) {
+                uint32_t *r32 = reinterpret_cast<uint32_t *>(row);
 
-        for (unsigned int x = 0; x < dstWidth; x++) {
-                const uint8_t *s = src + rowOf[x] * srcStride;
-                uint8_t *d = dst + x * bpp;
-                if (bpp == 4) {
-                        uint32_t *d32 = reinterpret_cast<uint32_t *>(d);
-                        const uint32_t *s32 = reinterpret_cast<const uint32_t *>(s);
-                        unsigned int dstride32 = dstStride / 4;
-                        for (unsigned int y = 0; y < dstHeight; y++)
-                                d32[y * dstride32] = s32[colOf[y]];
-                } else {
-                        for (unsigned int y = 0; y < dstHeight; y++)
-                                memcpy(d + y * dstStride, s + colOf[y] * bpp, bpp);
+                for (unsigned int y = yStart; y < yEnd; y++) {
+                        const unsigned int col = colOf[y] * 4;
+
+                        for (unsigned int x = 0; x < dstWidth; x++)
+                                r32[x] = *reinterpret_cast<const uint32_t *>(
+                                        src + rowOf[x] * srcStride + col);
+
+                        memcpy(dst + static_cast<size_t>(y) * dstStride, row, rowBytes);
+                }
+        } else {
+                for (unsigned int y = yStart; y < yEnd; y++) {
+                        const unsigned int col = colOf[y] * bpp;
+
+                        for (unsigned int x = 0; x < dstWidth; x++)
+                                memcpy(row + x * bpp,
+                                       src + rowOf[x] * srcStride + col, bpp);
+
+                        memcpy(dst + static_cast<size_t>(y) * dstStride, row, rowBytes);
                 }
         }
+
+        debayer_->workPendingMutex_.lock();
+        debayer_->workPending_ &= ~(1 << threadIndex_);
+        debayer_->workPendingMutex_.unlock();
+        debayer_->workPendingCv_.notify_one();
 }
 
 } /* namespace libcamera */
