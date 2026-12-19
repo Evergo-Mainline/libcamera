@@ -530,7 +530,13 @@ int SwStatsCpu::setupStandardBayerOrder(BayerFormat::Order order)
 
 	patternSize_.height = 2;
 	patternSize_.width = 2;
-	ySkipMask_ = 0x06; /* sample 2 of every 8 lines: 4x fewer pixels */
+	/*
+	 * Sample 2 of every 32 lines (16x fewer pixels).  A 1080p Bayer
+	 * frame still gives ~16k RGGB blocks per statistics update, plenty
+	 * for AGC/AWB, while keeping the single-threaded CPU statistics pass
+	 * short enough not to stall the GPU debayer pipeline at 60 fps.
+	 */
+	ySkipMask_ = 0x1e;
 	return 0;
 }
 
@@ -579,8 +585,8 @@ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int stat
 
 		patternSize_.height = 2;
 
-		/* Sample 2 of every 8 lines; keeps the 2x2 grid aligned */
-		ySkipMask_ = 0x06;
+		/* Sample 2 of every 32 lines; keeps the 2x2 grid aligned */
+		ySkipMask_ = 0x1e;
 		xShift_ = 0;
 		sumShift_ = 0;
 		processFrame_ = &SwStatsCpu::processBayerFrame2;
