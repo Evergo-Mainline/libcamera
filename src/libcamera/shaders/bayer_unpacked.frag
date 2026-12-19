@@ -151,12 +151,16 @@ void main(void) {
     rgb = ccm * rgb;
 
     /*
-     * Contrast
+     * Contrast.  contrastExp == 1.0 (tan(1.0 * pi / 4)) is the default
+     * identity setting; skipping the three pow() calls in that common case
+     * cuts a large part of the fragment shader cost on the Mali GPU.
      */
     rgb = clamp(rgb, 0.0, 1.0);
-    rgb.r = apply_contrast(rgb.r);
-    rgb.g = apply_contrast(rgb.g);
-    rgb.b = apply_contrast(rgb.b);
+    if (contrastExp != 1.0) {
+        rgb.r = apply_contrast(rgb.r);
+        rgb.g = apply_contrast(rgb.g);
+        rgb.b = apply_contrast(rgb.b);
+    }
 
     /* Apply gamma after colour correction */
     rgb = pow(rgb, vec3(gamma));
