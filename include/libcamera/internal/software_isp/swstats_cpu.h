@@ -44,7 +44,7 @@ public:
 	 * Run stats once every 4 frames to ensure any previous
 	 * exposure changes have been applied.
 	 */
-	static constexpr uint32_t kStatPerNumFrames = 4;
+	static constexpr uint32_t kStatPerNumFrames = 8;
 
 	bool isValid() const { return sharedStats_.fd().isValid(); }
 
